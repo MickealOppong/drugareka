@@ -2,7 +2,10 @@ package com.pages.service;
 
 import com.pages.enums.*;
 import com.pages.exception.EntityNotFoundException;
-import com.pages.model.*;
+import com.pages.model.ListingOrderItem;
+import com.pages.model.Payment;
+import com.pages.model.PayoutException;
+import com.pages.model.SellerPayout;
 import com.pages.repository.PaymentRepo;
 import com.pages.repository.PayoutExceptionRepo;
 import com.pages.repository.SellerPayoutRepo;
@@ -16,15 +19,12 @@ import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Ref;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 
 @Slf4j
 @Service
@@ -53,7 +53,7 @@ public class PayoutProcessingService {
                     .stripeMessages(msg)
                     .status(PayoutExceptionStatus.PENDING_REVIEW)
                     .build();
-             payoutExceptionRepo.save(payoutException);
+            payoutExceptionRepo.save(payoutException);
 
         } catch (Exception e) {
             log.error(
@@ -141,35 +141,6 @@ public class PayoutProcessingService {
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
-    /**
-     * Deducts the seller's proportional share of the Stripe processing fee
-     * before transferring the payout.
-     *
-     * @param stripeFee actual Stripe processing fee
-     * @param checkoutTotal total amount charged to the buyer
-     * @param sellerItemValue seller's gross payout before fee deduction
-     * @param shippingCost courier charge related to order
-     * @return seller's net payout after their share of the Stripe fee
-     */
-    private BigDecimal getSellerNetAmountAfterStripeFee(
-            BigDecimal stripeFee,
-            BigDecimal checkoutTotal,
-            BigDecimal sellerItemValue,
-            BigDecimal shippingCost) {
-
-        BigDecimal sellerStripeFeeShare = getSellerStripeFeeShare(
-                stripeFee,
-                checkoutTotal,
-                sellerItemValue,
-                shippingCost
-        );
-
-        return sellerItemValue
-                .subtract(sellerStripeFeeShare)
-                .setScale(2, RoundingMode.HALF_UP);
-    }
-
-
     @Transactional
     public void confirmReceiptAndReleaseFunds() {
 
@@ -217,8 +188,6 @@ public class PayoutProcessingService {
 
                 String chargeId = payment.getStripeChargeId();
 
-                //get stripe fee associated with this charge
-               BigDecimal stripeFee =  getStripeFee(chargeId);
 
                 if (chargeId == null || (!chargeId.startsWith("ch_") && !chargeId.startsWith("py_"))) {
                     throw new IllegalStateException(
@@ -233,27 +202,29 @@ public class PayoutProcessingService {
 
                     createForReview(payout, PayoutExceptionReason.SELLER_ONBOARDING_INCOMPLETE,reason);
                     returnToApproved(payoutId);
-                  continue;
+                    continue;
                 }
 
-                //get service charge associate with this order
+                // Kasoa bears the processing fee for successful sales.
+                BigDecimal sellerNetPayout = item.getSellerPrice();
 
-                log.info("Stripe fee :{} charge id :{} original payment :{} seller Gross payout:{}",stripeFee,chargeId,payment.getAmount(),item.getSellerPrice());
+                // Recover only outstanding debts belonging to this seller.
+                List<SellerPayout> outstandingChargeBacks = sellerPayoutRepo
+                        .findAllBySellerIdAndStatus(item.getSeller().getId(), PayoutStatus.CHARGE_BACK);
 
-                BigDecimal sellerNetPayout = getSellerNetAmountAfterStripeFee(stripeFee,payment.getAmount(),item.getSellerPrice(),item.getShippingCost());
+                BigDecimal outStandingFeeToRecover = outstandingChargeBacks.stream()
+                        .map(SellerPayout::getAmount)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-                //get any unpaid stripe fee
-                BigDecimal outStandingFeeToRecover = sellerPayoutRepo.findAllByStatus(PayoutStatus.CHARGE_BACK).stream().map(SellerPayout::getAmount)
-                        .reduce(BigDecimal.ZERO,BigDecimal::add);
-
-
-                List<Long> chargeBackIds = sellerPayoutRepo.findAllByStatus(PayoutStatus.CHARGE_BACK).stream().map(SellerPayout::getId).toList();
+                List<Long> chargeBackIds = outstandingChargeBacks.stream()
+                        .map(SellerPayout::getId)
+                        .toList();
 
                 log.info("net payout :{} outstanding fee :{}",sellerNetPayout,outStandingFeeToRecover.negate());
 
                 long amountInGrosz = getAmountInGrosz(sellerNetPayout, outStandingFeeToRecover, payoutId);
 
-                log.info("to pay seller after stripe fee :{} outstanding fee :{}",amountInGrosz,outStandingFeeToRecover.negate());
+                log.info("to pay seller after outstanding debt recovery (grosz):{} recovered debt (PLN):{}",amountInGrosz,outStandingFeeToRecover.negate());
                 long availableBalance = getAvailablePlnBalanceInGrosz();
 
                 if (availableBalance < amountInGrosz) {
@@ -296,9 +267,8 @@ public class PayoutProcessingService {
                         transfer.getId()
                 );
 
-                BigDecimal stripeFeeShare = getSellerStripeFeeShare(stripeFee,payment.getAmount(),item.getSellerPrice(),item.getShippingCost());
                 String email = item.getSeller().getUser().getUsername();
-                emailNotificationService.sendTransferNotification(email,item.getSellerPrice(),orderNumber,transfer.getId(),outStandingFeeToRecover,stripeFeeShare);
+                emailNotificationService.sendTransferNotification(email,item.getSellerPrice(),orderNumber,transfer.getId(),outStandingFeeToRecover);
 
                 log.info(
                         "Payout engine: payout {} transferred successfully; transferId={}",
@@ -329,15 +299,15 @@ public class PayoutProcessingService {
     }
 
     public static long getAmountInGrosz(BigDecimal sellerNetPayout, BigDecimal outStandingFeeToRecover, Long payoutId) {
-        BigDecimal sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders = sellerNetPayout.add(outStandingFeeToRecover);
+        BigDecimal sellerNetPayoutAfterDebtRecovery = sellerNetPayout.add(outStandingFeeToRecover);
 
-        if (sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders.signum() <= 0) {
+        if (sellerNetPayoutAfterDebtRecovery.signum() <= 0) {
             throw new IllegalStateException(
                     "Invalid payout amount for payout " + payoutId
             );
         }
 
-        return sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders
+        return sellerNetPayoutAfterDebtRecovery
                 .movePointRight(2)
                 .longValueExact();
     }
@@ -352,7 +322,7 @@ public class PayoutProcessingService {
                 .status(PayoutStatus.REFUND)
                 .build();
 
-         sellerPayoutRepo.save(payout);
+        sellerPayoutRepo.save(payout);
     }
 
     public   void createStripeFeeRefund(ListingOrderItem item,BigDecimal fee){

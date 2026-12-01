@@ -2996,24 +2996,22 @@ public class EmailNotificationService {
             BigDecimal sellerPrice,
             String orderNumber,
             String transferId,
-            BigDecimal amountToRecover,
-            BigDecimal stripeFee) {
+            BigDecimal amountToRecover) {
 
         try {
             NumberFormat currencyFormat =
-                    NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pl-PL"));
+                    NumberFormat.getCurrencyInstance(
+                            Locale.forLanguageTag("pl-PL")
+                    );
 
             String safeOrderNumber = escapeHtml(
                     orderNumber != null ? orderNumber : "—"
             );
 
-            BigDecimal safeStripeFeeValue = stripeFee != null
-                    ? stripeFee
-                    : BigDecimal.ZERO;
-
-            BigDecimal safeAmountToRecoverValue = amountToRecover != null
-                    ? amountToRecover
-                    : BigDecimal.ZERO;
+            BigDecimal safeAmountToRecoverValue =
+                    amountToRecover != null
+                            ? amountToRecover.abs()
+                            : BigDecimal.ZERO;
 
             String safeSellerPrice = escapeHtml(
                     sellerPrice != null
@@ -3021,17 +3019,12 @@ public class EmailNotificationService {
                             : "—"
             );
 
-            String safeStripeFee = escapeHtml(
-                    currencyFormat.format(safeStripeFeeValue)
-            );
-
             String safeAmountToRecover = escapeHtml(
                     currencyFormat.format(safeAmountToRecoverValue)
             );
 
             BigDecimal netAmount = sellerPrice != null
-                    ? sellerPrice.subtract(safeStripeFeeValue)
-                    .subtract(safeAmountToRecoverValue)
+                    ? sellerPrice.subtract(safeAmountToRecoverValue)
                     : null;
 
             String safeNetAmount = escapeHtml(
@@ -3044,30 +3037,61 @@ public class EmailNotificationService {
                     transferId != null ? transferId : "—"
             );
 
+            String recoveryRow =
+                    safeAmountToRecoverValue.signum() > 0
+                            ? kvRow(
+                            "Potrącenie zaległych należności",
+                            "− " + safeAmountToRecover
+                    )
+                            : "";
+
             String html =
                     badge("✓ Wypłata zrealizowana", Tone.NEUTRAL)
                             + h1("Przekazaliśmy środki ze sprzedaży")
-                            + lead("Środki należne Ci za zamówienie zostały przekazane na Twoje konto Stripe. "
-                            + "Poniżej znajdziesz szczegółowe rozliczenie:")
+                            + lead(
+                            "Środki należne Ci za zamówienie zostały "
+                                    + "przekazane na Twoje konto Stripe. "
+                                    + "Poniżej znajdziesz szczegółowe rozliczenie:"
+                    )
                             + panel(Tone.NEUTRAL, table(
                             kvRow("Numer zamówienia", safeOrderNumber)
-                                    + kvRow("Kwota brutto sprzedającego", safeSellerPrice)
-                                    + kvRow("Opłata Stripe za bieżące zamówienie", "− " + safeStripeFee)
-                                    + kvRow("Nieodzyskane opłaty Stripe z anulowanych zamówień", "− " + safeAmountToRecover)
-                                    + kvTotal("Kwota netto przekazana", safeNetAmount)))
+                                    + kvRow(
+                                    "Cena sprzedaży",
+                                    safeSellerPrice
+                            )
+                                    + recoveryRow
+                                    + kvTotal(
+                                    "Kwota przekazana",
+                                    safeNetAmount
+                            )
+                    ))
                             + label("Identyfikator transferu Stripe")
-                            + el("div", "margin:0 0 24px;font-family:" + MONO + ";font-size:12px;line-height:19px;color:" + MUTED
-                            + ";overflow-wrap:anywhere;word-break:break-all;", safeTransferId)
-                            + muted("Możesz sprawdzić szczegóły przekazania środków na swoim koncie Stripe.");
+                            + el(
+                            "div",
+                            "margin:0 0 24px;font-family:" + MONO
+                                    + ";font-size:12px;line-height:19px;color:"
+                                    + MUTED
+                                    + ";overflow-wrap:anywhere;word-break:break-all;",
+                            safeTransferId
+                    )
+                            + muted(
+                            "Możesz sprawdzić szczegóły przekazania "
+                                    + "środków na swoim koncie Stripe."
+                    );
 
             sendHtmlEmail(
                     email,
-                    "Przekazaliśmy środki za zamówienie " + safeOrderNumber + " – kasoa.pl",
+                    "Przekazaliśmy środki za zamówienie "
+                            + safeOrderNumber + " – kasoa.pl",
                     buildEmailLayout(html)
             );
 
         } catch (Exception e) {
-            log.error("Failed to send transfer notification to {}", email, e);
+            log.error(
+                    "Failed to send transfer notification to {}",
+                    email,
+                    e
+            );
         }
     }
 

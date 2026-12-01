@@ -55,7 +55,7 @@ public class SellerProfileService {
     }
 
     public SellerProfile getSeller(Long id){
-       return sellerProfileRepo.findById(id).orElse(null);
+        return sellerProfileRepo.findById(id).orElse(null);
     }
 
     public Long totalSellers(Instant date){
@@ -63,11 +63,11 @@ public class SellerProfileService {
     }
 
     public SellerProfile findOrCreateSellerProfile(SellerProfileDto dto){
-              return    sellerProfileRepo.findByUser(dto.getUser())
-                         .orElseGet(()->{
-                     SellerProfile profile = new SellerProfile(dto);
-                     return sellerProfileRepo.save(profile);
-                 });
+        return    sellerProfileRepo.findByUser(dto.getUser())
+                .orElseGet(()->{
+                    SellerProfile profile = new SellerProfile(dto);
+                    return sellerProfileRepo.save(profile);
+                });
     }
 
     public String getStripeAccountId(Jwt jwt){
@@ -129,35 +129,35 @@ public class SellerProfileService {
         Specification<SellerProfile> specification = Specification
                 .where(SellerProfileSpec.matchesSearch(query));
 
-       Page<SellerProfileResponse> sellers = sellerProfileRepo.findAll(specification,pageable)
-               .map(sellerProfile -> {
-                   return SellerProfileResponse.builder()
-                           .sellerId(sellerProfile.getId())
-                           .currentYearGrossVolumePln(sellerProfile.getCurrentYearGrossVolumePln())
-                           .fullLegalName(sellerProfile.getFullLegalName())
-                           .currentYearSalesCount(sellerProfile.getCurrentYearSalesCount())
-                           .dac7FlaggedAt(sellerProfile.getDac7FlaggedAt())
-                           .status(sellerProfile.getStatus().name())
-                           .numberOfCancelledOrders(sellerProfile.getNumberOfCancelledOrders())
-                           .identityVerified(sellerProfile.isIdentityVerified())
-                           .verifiedAt(sellerProfile.getVerifiedAt())
-                           .totalSales(sellerProfile.getTotalSales())
-                           .stripeAccountId(sellerProfile.getStripeAccountId())
-                           .stripeAccountUpdatedAt(sellerProfile.getStripeAccountUpdatedAt())
-                           .stripeChargesEnabled(sellerProfile.isStripeChargesEnabled())
-                           .stripePayoutsEnabled(sellerProfile.isStripePayoutsEnabled())
-                           .totalSettlement(sellerProfile.getTotalSettlement())
-                           .stripeTransfersStatus(sellerProfile.getStripeTransfersStatus())
-                           .userId(sellerProfile.getUser().getId())
-                           .stripeOnboardingComplete(sellerProfile.isStripeOnboardingComplete())
-                           .build();
-               });
-       return ListPageSellerProfile.builder()
-               .sellers(sellers.getContent())
-               .accumulatedItems(getAccumulatedItemsFromPage(sellers.getNumber(),sellers.getSize(),sellers.getTotalElements()))
-               .page(sellers.getNumber())
-               .pageSize(sellers.getSize())
-               .build();
+        Page<SellerProfileResponse> sellers = sellerProfileRepo.findAll(specification,pageable)
+                .map(sellerProfile -> {
+                    return SellerProfileResponse.builder()
+                            .sellerId(sellerProfile.getId())
+                            .currentYearGrossVolumePln(sellerProfile.getCurrentYearGrossVolumePln())
+                            .fullLegalName(sellerProfile.getFullLegalName())
+                            .currentYearSalesCount(sellerProfile.getCurrentYearSalesCount())
+                            .dac7FlaggedAt(sellerProfile.getDac7FlaggedAt())
+                            .status(sellerProfile.getStatus().name())
+                            .numberOfCancelledOrders(sellerProfile.getNumberOfCancelledOrders())
+                            .identityVerified(sellerProfile.isIdentityVerified())
+                            .verifiedAt(sellerProfile.getVerifiedAt())
+                            .totalSales(sellerProfile.getTotalSales())
+                            .stripeAccountId(sellerProfile.getStripeAccountId())
+                            .stripeAccountUpdatedAt(sellerProfile.getStripeAccountUpdatedAt())
+                            .stripeChargesEnabled(sellerProfile.isStripeChargesEnabled())
+                            .stripePayoutsEnabled(sellerProfile.isStripePayoutsEnabled())
+                            .totalSettlement(sellerProfile.getTotalSettlement())
+                            .stripeTransfersStatus(sellerProfile.getStripeTransfersStatus())
+                            .userId(sellerProfile.getUser().getId())
+                            .stripeOnboardingComplete(sellerProfile.isStripeOnboardingComplete())
+                            .build();
+                });
+        return ListPageSellerProfile.builder()
+                .sellers(sellers.getContent())
+                .accumulatedItems(getAccumulatedItemsFromPage(sellers.getNumber(),sellers.getSize(),sellers.getTotalElements()))
+                .page(sellers.getNumber())
+                .pageSize(sellers.getSize())
+                .build();
     }
 
 
@@ -336,14 +336,14 @@ public class SellerProfileService {
         try {
             // STEP 1: Aggregate order financial splits by Seller ID to prevent multiple database hits
 
-                // Protect arithmetic against uninstantiated null fee fields safely
-                BigDecimal itemPrice = item.getSellerPrice() != null ? item.getSellerPrice() : BigDecimal.ZERO;
-                BigDecimal shippingCost = item.getShippingCost() != null ? item.getShippingCost() : BigDecimal.ZERO;
-                BigDecimal totalLineAmount = itemPrice.add(shippingCost);
+            // Protect arithmetic against uninstantiated null fee fields safely
+            BigDecimal itemPrice = item.getSellerPrice() != null ? item.getSellerPrice() : BigDecimal.ZERO;
+            BigDecimal shippingCost = item.getShippingCost() != null ? item.getShippingCost() : BigDecimal.ZERO;
+            BigDecimal totalLineAmount = itemPrice.add(shippingCost);
 
 
             // STEP 2: Process each distinct vendor exactly once
-           Long sellerId = item.getSeller().getId();
+            Long sellerId = item.getSeller().getId();
             SellerProfile seller = sellerProfileRepo.findByIdForUpdate(sellerId)
                     .orElseThrow(() -> new InvalidOperationException("Seller profile not found for user ID: " + sellerId));
 
@@ -414,11 +414,7 @@ public class SellerProfileService {
 
             //update sales count
             int currentSalesCount = seller.getCurrentYearSalesCount() != null ? seller.getCurrentYearSalesCount() : 0;
-            if (currentSalesCount >= 0) {
-                seller.setCurrentYearSalesCount(currentSalesCount-1);
-            } else {
-                seller.setCurrentYearSalesCount(0);
-            }
+            seller.setCurrentYearSalesCount(Math.max(0, currentSalesCount - 1));
 
             //update cancelled orders count;
             long currentCancelledOrders = seller.getNumberOfCancelledOrders()!=null?seller.getNumberOfCancelledOrders():0L;
@@ -427,7 +423,7 @@ public class SellerProfileService {
             sellerProfileRepo.save(seller);
 
             log.info("Refund Engine: Reversal successfully logged. Total Gross Sales preserved. Net Settlement adjusted down by -{} zł",
-                   itemPrice);
+                    itemPrice);
 
         }, () -> {
             log.error("Refund Engine: Critical data desync. Seller Profile missing for User ID: {}", sellerUserId);
@@ -454,12 +450,12 @@ public class SellerProfileService {
 
             if(sellerProfile!=null){
                 BigDecimal settlements = sellerProfile.getTotalSettlement()!=null?sellerProfile.getTotalSettlement():BigDecimal.ZERO;
-              BigDecimal sales = sellerProfile.getTotalSales()!=null?sellerProfile.getTotalSales():BigDecimal.ZERO;
+                BigDecimal sales = sellerProfile.getTotalSales()!=null?sellerProfile.getTotalSales():BigDecimal.ZERO;
 
-              BigDecimal chargeBacks = sellerPayoutRepo.findAllByStatus(PayoutStatus.CHARGE_BACK)
-                      .stream().map(SellerPayout::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add);
+                BigDecimal chargeBacks = sellerPayoutRepo.findAllBySellerIdAndStatus(sellerProfile.getId(), PayoutStatus.CHARGE_BACK)
+                        .stream().map(SellerPayout::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add);
 
-               return sales.add(settlements).add(chargeBacks);
+                return sales.add(settlements).add(chargeBacks);
             }
             return BigDecimal.ZERO;
         }

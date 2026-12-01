@@ -1,11 +1,8 @@
 package com.pages.schedular;
 
-import com.pages.service.PaymentService;
 import com.pages.service.PayoutProcessingService;
-import com.pages.service.StripePaymentProviderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -21,7 +18,7 @@ public class PayoutScheduler {
      * Process eligible seller payouts.
      * Runs twice a day, at 11 am and 5pm
      */
-  // @Scheduled(fixedDelay = 120_000)
+  //@Scheduled(fixedDelay = 120_000)
     @Scheduled(cron = "0 0 11,17 * * *", zone = "Europe/Warsaw")
     public void executePayout() {
         log.info("Payout scheduler started");
