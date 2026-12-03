@@ -23,7 +23,8 @@ import java.util.Optional;
 @Transactional
 public class ListingConfirmationService {
 
-    private static final int LISTING_AGE_DAYS = 14;
+    @Value("app.listing.confirmation-interval")
+    private String LISTING_AGE_DAYS;
     private static final int RESPONSE_WINDOW_HOURS = 24;
 
     private final ListingTransactionRepo listingTransactionRepo;
@@ -114,7 +115,7 @@ public class ListingConfirmationService {
      */
     public void checkForAvailability() {
 
-        Instant cutoff = Instant.now().minus(LISTING_AGE_DAYS, ChronoUnit.DAYS);
+        Instant cutoff = Instant.now().minus(Long.valueOf(LISTING_AGE_DAYS), ChronoUnit.DAYS);
 
         List<ListingTransaction> listings =
                 listingTransactionRepo
