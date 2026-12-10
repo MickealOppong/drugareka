@@ -2,48 +2,42 @@ package com.pages.service;
 
 import com.pages.config.PasswordConfig;
 import com.pages.dto.*;
-import com.pages.enums.Request_Status;
 import com.pages.enums.UserRole;
 import com.pages.exception.EntityNotFoundException;
 import com.pages.exception.InvalidOperationException;
-import com.pages.exception.PayUValidationException;
-import com.pages.model.*;
-import com.pages.repository.*;
+import com.pages.model.AppUser;
+import com.pages.model.AppUserRole;
+import com.pages.model.SellerProfile;
+import com.pages.repository.AppUserRepo;
+import com.pages.repository.AppUserRoleRepo;
+import com.pages.repository.GlobalAddressRepo;
+import com.pages.repository.SellerProfileRepo;
 import com.pages.util.GlobalAddress;
-import com.pages.util.Media;
-import com.pages.util.Notification;
 import com.pages.util.UtilService;
 import jakarta.transaction.Transactional;
-import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cglib.beans.BeanMap;
 import org.springframework.context.MessageSource;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.RollbackOn;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.RestClient;
 
-import java.io.IOException;
-import java.security.Principal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static com.pages.util.UtilService.formatRoleInput;
@@ -189,7 +183,7 @@ public class AppUserDetailsService implements UserDetailsService {
 
             //create user
             AppUser appUser = new AppUser(userRegistrationRequest.getFirstName(),userRegistrationRequest.getLastName(),userRegistrationRequest.getEmail()
-            ,passwordConfig.passwordEncoder().encode(userRegistrationRequest.getPassword()),userRegistrationRequest.isTermsAccepted());
+            ,passwordConfig.passwordEncoder().encode(userRegistrationRequest.getPassword()),userRegistrationRequest.getDob(),userRegistrationRequest.isTermsAccepted());
 
             //set user Role
             appUser.setUserRoles(Set.of(userRole));

@@ -1,26 +1,15 @@
 package com.pages.model;
 
-import com.fasterxml.jackson.annotation.JsonDeserializeAs;
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.pages.util.GlobalAddress;
 import com.pages.util.LogEntity;
-import com.pages.util.Media;
-import com.pages.util.Notification;
 import jakarta.persistence.*;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
 import lombok.*;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
-import javax.swing.text.View;
-import java.sql.Ref;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.*;
 
 @EqualsAndHashCode(
@@ -43,7 +32,12 @@ public class AppUser extends LogEntity implements UserDetails {
     private String lastName;
     private String username;
 
+    @Column(name = "google_id", unique = true)
+    private String googleId;
+
+    @Column(nullable = true)
     private String password;
+
     private String passwordResetToken;
     private Instant tokenExpiresAt;
 
@@ -53,6 +47,7 @@ public class AppUser extends LogEntity implements UserDetails {
 
     @Builder.Default
     private boolean isTermsAccepted =false;
+    private boolean isUsernameVerified;
 
     //account status
     @Column(nullable = false)
@@ -114,7 +109,7 @@ public void addRole(AppUserRole role){
     }
 
 
-    public AppUser(String firstName, String lastName, String email, String password,boolean isTermsAccepted) {
+    public AppUser(String firstName, String lastName, String email, String password,LocalDate dob,boolean isTermsAccepted) {
         this.firstName = firstName;
         this.lastName = lastName;
         this.username = email;
@@ -124,6 +119,7 @@ public void addRole(AppUserRole role){
         this.accountNonExpired = true;
         this.accountNonLocked = true;
         this.credentialsNonExpired = true;
+        this.dateOfBirth = dob;
     }
 
 

@@ -2,8 +2,14 @@ package com.pages.controller;
 
 import com.pages.dto.*;
 import com.pages.exception.InvalidOperationException;
-import com.pages.model.*;
-import com.pages.service.*;
+import com.pages.model.AppUser;
+import com.pages.model.AppUserRole;
+import com.pages.model.RefreshToken;
+import com.pages.model.SellerProfile;
+import com.pages.service.AppUserDetailsService;
+import com.pages.service.RefreshTokenService;
+import com.pages.service.SellerProfileService;
+import com.pages.service.TokenService;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -14,12 +20,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.ErrorResponse;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -75,6 +77,7 @@ public class AuthController {
     }
 
 
+
     @PostMapping("/login")
     public ResponseDto<?> login(@RequestBody UserCredentials credentials){
 
@@ -94,7 +97,7 @@ public class AuthController {
 
                 RefreshToken refreshToken =refreshTokenService.createToken(appUser);
 
-                //seller profiel id
+                //seller profile id
                 SellerProfile sellerProfile =sellerProfileService.getSellerProfile(appUser.getId());
                 Long sellerId =sellerProfile!=null?sellerProfile.getId():null;
 
