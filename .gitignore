@@ -35,7 +35,6 @@ build/
 /src/main/resources/certs/private.pem
 # Spring Boot configuration
 **/application.properties
-**/application-*.properties
 **/application.yml
 **/application-*.yml
 
