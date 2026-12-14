@@ -1,7 +1,6 @@
 package com.pages.service;
 
 import com.pages.dto.*;
-import com.pages.enums.ItemSize;
 import com.pages.enums.OrderItemStatus;
 import com.pages.enums.ShipmentConfirmationStatus;
 import com.pages.enums.ShipmentStatus;
@@ -15,7 +14,6 @@ import com.pages.util.UtilService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -31,7 +29,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -46,7 +45,6 @@ public class ShipmentService {
     private final ListingOrderService listingOrderService;
     private final ReturnShipmentRepo returnShipmentRepo;
     private final MessageSource messageSource;
-    private final DpdShipmentService dpdShipmentService;
     private final PackageConfigurationService packageConfigurationService;
     private final SellerShipmentTokenRepo sellerShipmentTokenRepo;
     private final OrderReturnService orderReturnService;
