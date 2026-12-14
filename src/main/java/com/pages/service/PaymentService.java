@@ -1,28 +1,21 @@
 package com.pages.service;
 
 
-import com.nimbusds.jose.shaded.gson.JsonElement;
-import com.nimbusds.jose.shaded.gson.JsonParser;
-import com.pages.dto.*;
+import com.pages.dto.EmailProductItemDto;
+import com.pages.dto.ResponseDto;
 import com.pages.enums.*;
 import com.pages.exception.EntityNotFoundException;
 import com.pages.exception.InvalidOperationException;
 import com.pages.exception.InventoryConflictException;
 import com.pages.model.*;
 import com.pages.repository.*;
-import com.pages.service.*;
 import com.pages.util.UtilService;
-import com.stripe.exception.ApiConnectionException;
-import com.stripe.exception.EventDataObjectDeserializationException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.*;
 import com.stripe.model.checkout.Session;
-import com.stripe.model.checkout.SessionCollection;
-import com.stripe.net.ApiResource;
 import com.stripe.net.RequestOptions;
-import com.stripe.param.*;
-import com.stripe.param.checkout.SessionListParams;
-import com.stripe.param.checkout.SessionRetrieveParams;
+import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,18 +23,15 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.security.core.parameters.P;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.RollbackOn;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.sql.Ref;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -172,164 +162,6 @@ public class PaymentService{
 
 
     @Transactional
-    public ResponseDto<String> createPayUPayment(PayUOrderResponse orderResponse, ListingOrder listingOrder) {
-
-        try {
-
-            Payment payment = Payment.builder()
-                    .listingOrder(listingOrder)
-                    .status(PaymentStatus.PENDING)
-                    .amount(listingOrder.getOrderTotal())
-                    .currency("PLN")
-                    .orderNumber(orderResponse.getExtOrderId())
-                    .providerSessionId(orderResponse.getOrderId())
-                    .provider(PaymentProvider.PAYU)
-                    .build();
-
-            paymentRepo.save(payment);
-
-            // -------------------------------------------------
-            // 6. Return client secret
-            // -------------------------------------------------
-
-            return ResponseDto.<String>builder()
-                    .data(orderResponse.getRedirectUri())
-                    .message("Checkout session created")
-                    .httpStatus(HttpStatus.OK.value())
-                    .build();
-
-        } catch (Exception e) {
-
-            log.error("Failed to create checkout session", e);
-
-            return ResponseDto.<String>builder()
-                    .data(null)
-                    .message("Unable to create checkout session")
-                    .httpStatus(HttpStatus.BAD_REQUEST.value())
-                    .build();
-
-
-        }
-    }
-
-    @Transactional
-    public void handlePayUCheckoutCompleted(PayUNotification notification) {
-
-
-        PayUNotificationOrder notificationOrder = notification.getOrder();
-
-        String orderId = notificationOrder.getOrderId();
-        String orderNumber = notificationOrder.getExtOrderId();
-
-
-        if (orderId == null) {
-            throw new IllegalStateException("PayU session does not contain orderId");
-        }
-
-
-        ListingOrder order =
-                listingOrderRepo
-                        .findByOrderNumber(orderNumber)
-                        .orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Record doest not exist"));
-
-
-        Payment payment =
-                paymentRepo
-                        .findByProviderAndProviderSessionId(PaymentProvider.PAYU,orderId)
-                        .orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Record doest not exist"));
-
-        /*
-         * Idempotency.
-         *
-         * Stripe can deliver the same webhook more than once.
-         */
-
-        if (payment.getStatus() == PaymentStatus.PAID) {
-            return;
-        }
-
-
-        payment.setStatus(PaymentStatus.PAID);
-        payment.setPaidAt(Instant.now());
-        payment.setProviderSessionId(orderId);
-
-        order.setOrderStatus(OrderStatus.PAID);
-        order.setPaidAt(Instant.now());
-
-        order.getItems().forEach(orderItem -> {
-
-            InventoryItem inventory = orderItem.getInventoryItem();
-
-            inventory.setStatus(InventoryStatus.SOLD);
-
-            inventory.setReservedUntil(null);
-
-            inventoryItemRepo.save(inventory);
-
-            orderItem.setOrderItemStatus(OrderItemStatus.PAID);
-            listingOrderItemRepo.save(orderItem);
-        });
-
-        paymentRepo.save(payment);
-
-        ListingOrder listingOrder=  listingOrderRepo.save(order);
-
-        //seller payout;
-        sellerPayoutService.createPayouts(order);
-
-        sellerProfileService.updateSellerTotalSales(order.getItems());
-
-        serviceChargeService.createCharge(listingOrder);
-        shipmentService.createShipment(order.getItems());
-        cartService.deleteCartById(order.getBuyer().getId());
-
-        //BUYER EMAIL NOTIFICATION
-        String buyerName = listingOrder.getBuyerNameSnapshot();
-        String buyerEmail = listingOrder.getBuyer().getUsername();
-
-        List<EmailProductItemDto> emailDto =listingOrder.getItems().stream().map(item->{
-
-            return EmailProductItemDto.builder()
-                    .amount(item.getSellerPrice())
-                    .serviceCharge(item.getServiceCharge())
-                    .shippingCost(item.getShippingCost())
-                    .sellerName(item.getSellerNameSnapshot())
-                    .productName(item.getInventoryItem().getProductCatalog().getName())
-                    .build();
-        }).toList();
-
-        emailNotificationService.sendBulkOrderConfirmationToBuyer(buyerEmail,buyerName,order.getOrderNumber(),emailDto,order.getOrderTotal());
-
-        //SELLER EMAIL NOTIFICATION
-
-        Map<SellerProfile, List<ListingOrderItem> > itemsGroupedBySeller = listingOrderItemRepo.findByListingOrderId(order.getId()).stream()
-                .collect(Collectors.groupingBy(ListingOrderItem::getSeller));
-
-        itemsGroupedBySeller.forEach((key, value) -> {
-
-            List<EmailProductItemDto> dto = value.stream().map(item -> {
-
-
-                return EmailProductItemDto.builder()
-                        .productName(item.getInventoryItem().getProductCatalog().getName())
-                        .amount(item.getSellerPrice())
-                        .shippingCost(item.getShippingCost())
-                        .quantity(1L)
-                        .build();
-            }).toList();
-            String sellerEmail = key.getUser().getUsername();
-            String sellerName =key.getUser().getUsername();
-
-            SellerShipmentToken token = UtilService.generateShipmentToken();
-            sellerShipmentTokenService.createRecord(key,token,listingOrder);
-
-            emailNotificationService.sendBulkOrderActionToSeller(sellerEmail,sellerName, order.getOrderNumber(),dto,token.getToken());
-            //update buyer of product awaiting shipment
-
-        });
-
-    }
-    @Transactional
     public PaymentStatus getPaymentStatus(String searchKey){
 
         return paymentRepo.findByOrderNumber(searchKey)
@@ -342,41 +174,6 @@ public class PaymentService{
                 ));
     }
 
-    @Transactional
-    public void handleNotification(PayUNotification notification)  {
-
-        PayUNotificationOrder order= notification.getOrder();
-
-        Payment payment = paymentRepo
-                .findByProviderAndProviderSessionId(
-                        PaymentProvider.PAYU,
-                        order.getOrderId()
-                )
-                .orElseThrow(() -> new IllegalStateException(
-                        "Payment not found: " + order.getOrderId()
-                ));
-
-        switch (order.getStatus()) {
-
-            case "PENDING", "WAITING_FOR_CONFIRMATION" -> {
-                payment.setStatus(PaymentStatus.PENDING);
-            }
-
-            case "COMPLETED" -> {
-                handlePayUCheckoutCompleted(notification);
-            }
-
-            case "CANCELED" -> {
-                if (payment.getStatus() != PaymentStatus.PAID) {
-                    payment.setStatus(PaymentStatus.CANCELLED);
-                }
-            }
-
-            default -> {
-                // Ignore unknown status
-            }
-        }
-    }
 
 
     @Transactional
