@@ -1,63 +1,55 @@
 package com.pages.controller;
 
 import com.pages.dto.*;
-import com.pages.exception.PhotoNotFoundException;
-import com.pages.model.Category;
 import com.pages.service.*;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
-import org.springframework.context.i18n.LocaleContextHolder;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.List;
 
 @Slf4j
 @RestController
 @RequestMapping("/api/item")
+@RequiredArgsConstructor
 public class ProductController {
 
-    @Autowired
-    private InventoryItemService inventoryItemService;
-    @Autowired
-    private InventoryItemPriceService inventoryItemPriceService;
-    @Autowired
-    private ProductCatalogService productCatalogService;
 
-    @Autowired
-    private ProductConditionService productConditionService;
-    @Autowired
-    private BrandService brandService;
-    @Autowired
-    private MediaService mediaService;
-    @Autowired
-    private CategoryService categoryService;
-    @Autowired
-    private AppUserDetailsService appUserDetailsService;
-    @Autowired
-    private SellerProfileService sellerProfileService;
-    @Autowired
-    private PricingService pricingService;
-    @Autowired
-    private ListingTransactionService listingTransactionService;
-    @Autowired
-    private MessageSource messageSource;
+    private final InventoryItemService inventoryItemService;
+    private final  InventoryItemPriceService inventoryItemPriceService;
+    private final  ProductCatalogService productCatalogService;
+    private final  ProductConditionService productConditionService;
+    private final  BrandService brandService;
+    private final  MediaService mediaService;
+    private final  CategoryService categoryService;
+    private final  AppUserDetailsService appUserDetailsService;
+    private final  SellerProfileService sellerProfileService;
+    private final  PricingService pricingService;
+    private final  ListingTransactionService listingTransactionService;
+    private final  MessageSource messageSource;
 
 
 
     @PreAuthorize("hasAuthority('ROLE_USER')")
     @PostMapping(value = "/listing",consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseDto<Object> addSellerItem(
+            @AuthenticationPrincipal Jwt jwt,
+            @ModelAttribute @Valid ProductData productData) {
+
+
+        return listingTransactionService.addSellerProduct(jwt, productData);
+    }
+
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PostMapping(value = "/vip-listing",consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseDto<Object> addVipSellerItem(
             @AuthenticationPrincipal Jwt jwt,
             @ModelAttribute @Valid ProductData productData) {
 

@@ -123,6 +123,18 @@ public void addRole(AppUserRole role){
     }
 
 
+    public AppUser(String firstName, String lastName, String email,boolean isTermsAccepted) {
+        this.firstName = firstName;
+        this.lastName = lastName;
+        this.username = email;
+        this.isTermsAccepted = isTermsAccepted;
+        this.enabled = true;
+        this.accountNonExpired = true;
+        this.accountNonLocked = true;
+        this.credentialsNonExpired = true;
+    }
+
+
 
 
     @Override

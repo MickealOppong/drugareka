@@ -37,6 +37,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -58,9 +59,9 @@ public class AppUserDetailsService implements UserDetailsService {
     private final EmailNotificationService emailNotificationService;
     private final MessageSource messageSource;
     private final SellerProfileRepo sellerProfileRepo;
+    private final VipMembershipService vipMembershipService;
 
-
-    public AppUserDetailsService(AppUserRepo appUserRepo, AppUserRoleRepo appUserRoleRepo, GlobalAddressRepo globalAddressRepo, EmailNotificationService emailNotificationService, MessageSource messageSource, SellerProfileRepo sellerProfileRepo) {
+    public AppUserDetailsService(AppUserRepo appUserRepo, AppUserRoleRepo appUserRoleRepo, GlobalAddressRepo globalAddressRepo, EmailNotificationService emailNotificationService, MessageSource messageSource, SellerProfileRepo sellerProfileRepo, VipMembershipService vipMembershipService) {
         this.appUserRepo = appUserRepo;
         this.appUserRoleRepo = appUserRoleRepo;
 
@@ -68,6 +69,7 @@ public class AppUserDetailsService implements UserDetailsService {
         this.emailNotificationService = emailNotificationService;
         this.messageSource = messageSource;
         this.sellerProfileRepo = sellerProfileRepo;
+        this.vipMembershipService = vipMembershipService;
     }
 
     public Long totalUsers(Instant date){
@@ -151,14 +153,7 @@ public class AppUserDetailsService implements UserDetailsService {
         //delete all notifications
 
 
-
-
-
-
         appUserRepo.delete(user);
-
-
-
 
 
         return ResponseDto.builder()
@@ -203,6 +198,69 @@ public class AppUserDetailsService implements UserDetailsService {
         }
     }
 
+
+    @Transactional
+    public AppUser addVipMember(VipMembershipRequest request) {
+
+        Locale locale = LocaleContextHolder.getLocale();
+
+        if (!request.isTermsAccepted()) {
+            throw new InvalidOperationException(
+                    messageSource.getMessage(
+                            "vip.terms.required", null, locale
+                    )
+            );
+        }
+
+        String email = request.getEmail()
+                .trim()
+                .toLowerCase(Locale.ROOT);
+
+        Optional<AppUser> existingUser =
+                appUserRepo.findByUsernameIgnoreCase(email);
+
+        if (existingUser.isPresent()) {
+
+            AppUser appUser = existingUser.get();
+
+            if (vipMembershipService.existMember(appUser.getId())) {
+                throw new InvalidOperationException(
+                        messageSource.getMessage(
+                                "api.vip.membership.exists",
+                                null,
+                                locale
+                        )
+                );
+            }
+
+            vipMembershipService.findOrCreate(appUser);
+
+            return appUser;
+        }
+
+        AppUserRole userRole = appUserRoleRepo
+                .findByRole("ROLE_USER")
+                .orElseThrow(() ->
+                        new IllegalStateException(
+                                "ROLE_USER does not exist"
+                        )
+                );
+
+        AppUser appUser = new AppUser(
+                request.getFirstName().trim(),
+                request.getLastName().trim(),
+                email,
+                request.isTermsAccepted()
+        );
+
+        appUser.setUserRoles(Set.of(userRole));
+
+        AppUser savedUser = appUserRepo.save(appUser);
+
+        vipMembershipService.findOrCreate(savedUser);
+
+        return savedUser;
+    }
     @Transactional
     public void addUser(UserData request){
 
@@ -299,7 +357,6 @@ public class AppUserDetailsService implements UserDetailsService {
     public boolean alreadyExist(String username){
        return appUserRepo.findByUsername(username).isPresent();
     }
-
     public ListPageUsers allUsers(int page,int size){
 
         Pageable pageable = PageRequest.of(
@@ -679,6 +736,11 @@ public class AppUserDetailsService implements UserDetailsService {
                     .message(e.getMessage())
                     .build();
         }
+    }
+
+    public List<VipMemberDto> getVipMembers(){
+        return vipMembershipService
+                .getAllMembers();
     }
 
 }

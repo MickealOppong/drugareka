@@ -5,11 +5,10 @@ import com.pages.enums.*;
 import com.pages.exception.InvalidOperationException;
 import com.pages.exception.PhotoNotFoundException;
 import com.pages.model.*;
-import com.pages.repository.GlobalAddressRepo;
 import com.pages.repository.ListingOfferRepo;
 import com.pages.repository.ListingTransactionRepo;
+import com.pages.repository.VipMembershipRepo;
 import com.pages.specs.ListingSpecs;
-import com.pages.util.GlobalAddress;
 import com.pages.util.UtilService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +25,6 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
@@ -58,6 +56,7 @@ public class ListingTransactionService {
     private final ListingOfferRepo listingOfferRepo;
     private final MessageSource messageSource;
     private final ShippingOptionService shippingOptionService;
+    private final VipMembershipRepo vipMembershipRepo;
 
 
     private static final Set<String> DIMENSION_REQUIRED_CATEGORIES = Set.of(
@@ -834,7 +833,25 @@ public class ListingTransactionService {
             }
 
             String username = jwt.getSubject();
-            AppUser appUser = appUserDetailsService.getAppUserByUsername(username);
+
+            AppUser appUser;
+
+            if (productData.getVipUserId() != null) {
+
+                Long vipUserId=Long.valueOf(productData.getVipUserId());
+                if (!vipMembershipRepo.existsByUserId(vipUserId)) {
+                    throw new InvalidOperationException(
+                            "Selected user is not a Kasoa VIP member."
+                    );
+                }
+
+                appUser = appUserDetailsService.getAppUserId(vipUserId);
+
+            } else {
+
+                appUser = appUserDetailsService
+                        .getAppUserByUsername(username);
+            }
 
             SellerProfileDto sellerProfileDto = SellerProfileDto.builder()
                     .user(appUser)

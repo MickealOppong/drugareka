@@ -1,15 +1,12 @@
 package com.pages.dto;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.springframework.format.annotation.NumberFormat;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
@@ -21,6 +18,7 @@ import java.math.BigDecimal;
 public class ProductData {
 
     private Long id;
+    private String vipUserId;
     @NotNull(message = "{api.product.name.empty}")
     @NotBlank(message = "{api.product.name.empty}")
     private String name;

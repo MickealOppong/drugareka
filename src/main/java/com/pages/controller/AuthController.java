@@ -11,8 +11,10 @@ import com.pages.service.RefreshTokenService;
 import com.pages.service.SellerProfileService;
 import com.pages.service.TokenService;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -27,6 +29,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestController
 @RequestMapping("/api/auth")
+@RequiredArgsConstructor
 public class AuthController {
 
 
@@ -40,18 +43,18 @@ public class AuthController {
 
 
 
-    public AuthController(AuthenticationManager authenticationManager, AppUserDetailsService userDetailsService,
-                          RefreshTokenService refreshTokenService, TokenService tokenService, SellerProfileService sellerProfileService) {
-        this.authenticationManager = authenticationManager;
-        this.userDetailsService = userDetailsService;
-        this.refreshTokenService = refreshTokenService;
-        this.tokenService = tokenService;
-        this.sellerProfileService = sellerProfileService;
+
+    @PostMapping(
+            value = "/joinVip",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<Void> vipSeller(
+            @Valid @ModelAttribute VipMembershipRequest request
+    ) {
+        userDetailsService.addVipMember(request);
+
+        return ResponseEntity.ok().build();
     }
-
-
-
-
 
     @PostMapping("/register")
     public ResponseDto<Object> createUser(@Valid @RequestBody UserRegistrationRequest userRegistrationRequest){

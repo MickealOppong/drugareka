@@ -2,13 +2,10 @@ package com.pages.controller;
 
 import com.pages.dto.*;
 import com.pages.service.*;
-
 import com.stripe.exception.StripeException;
-import jakarta.mail.Multipart;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,7 +17,6 @@ import org.springframework.web.bind.annotation.*;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
-import java.util.jar.JarEntry;
 
 @Slf4j
 @RestController
@@ -70,6 +66,12 @@ public class AccountController {
     @GetMapping("/all")
     public ListPageUsers allUsers(int page,int size){
         return appUserDetailsService.allUsers(page,size);
+    }
+
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @GetMapping("/vip")
+    public List<VipMemberDto> allVip(){
+        return appUserDetailsService.getVipMembers();
     }
 
     @GetMapping("/user")

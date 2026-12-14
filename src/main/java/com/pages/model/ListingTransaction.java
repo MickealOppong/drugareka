@@ -1,6 +1,7 @@
 package com.pages.model;
 
 import com.pages.dto.*;
+import com.pages.enums.ListingSource;
 import com.pages.enums.ListingStatus;
 import com.pages.util.LogEntity;
 import jakarta.persistence.*;
@@ -41,6 +42,10 @@ public class ListingTransaction extends LogEntity {
 
     @Enumerated(EnumType.STRING)
     private ListingStatus listingStatus;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ListingSource listingSource = ListingSource.SELF_SERVICE;
 
     public ListingTransaction(ListTransRequest dto) {
         this.inventory= dto.getInventory();
