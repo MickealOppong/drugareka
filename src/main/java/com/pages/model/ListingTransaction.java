@@ -49,6 +49,7 @@ public class ListingTransaction extends LogEntity {
 
     public ListingTransaction(ListTransRequest dto) {
         this.inventory= dto.getInventory();
+        this.listingSource = dto.getListingSource();
         this.listingStatus = dto.getListingStatus();
     }
 

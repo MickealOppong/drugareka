@@ -920,6 +920,7 @@ public class ListingTransactionService {
             mediaService.uploadProductImage(productData.getImages(), productData.getImageSortOrder(), savedInventoryItem);
             ListTransRequest listTrans = ListTransRequest.builder()
                     .inventory(savedInventoryItem)
+                    .listingSource(ListingSource.VIP_ASSISTED)
                     .listingStatus(getListingStatus(productData.getStatus()))
                     .build();
             CreateListing(listTrans);

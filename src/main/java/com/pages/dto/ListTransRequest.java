@@ -1,13 +1,12 @@
 package com.pages.dto;
 
-import com.pages.enums.InventoryStatus;
+import com.pages.enums.ListingSource;
 import com.pages.enums.ListingStatus;
 import com.pages.model.InventoryItem;
-import com.pages.model.InventoryItemPrice;
-import jakarta.persistence.*;
-import lombok.*;
-
-import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 @Data
 @Builder
 @AllArgsConstructor
@@ -17,4 +16,6 @@ public class ListTransRequest {
     private InventoryItem inventory;
 
     private ListingStatus listingStatus;
+
+    private ListingSource listingSource;
 }
