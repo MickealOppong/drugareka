@@ -836,6 +836,8 @@ public class ListingTransactionService {
 
             AppUser appUser;
 
+            ListingSource listingSource;
+
             if (productData.getVipUserId() != null) {
 
                 Long vipUserId=Long.valueOf(productData.getVipUserId());
@@ -846,11 +848,13 @@ public class ListingTransactionService {
                 }
 
                 appUser = appUserDetailsService.getAppUserId(vipUserId);
+                listingSource = ListingSource.VIP_ASSISTED;
 
             } else {
 
                 appUser = appUserDetailsService
                         .getAppUserByUsername(username);
+                listingSource = ListingSource.SELF_SERVICE;
             }
 
             SellerProfileDto sellerProfileDto = SellerProfileDto.builder()
@@ -920,7 +924,7 @@ public class ListingTransactionService {
             mediaService.uploadProductImage(productData.getImages(), productData.getImageSortOrder(), savedInventoryItem);
             ListTransRequest listTrans = ListTransRequest.builder()
                     .inventory(savedInventoryItem)
-                    .listingSource(ListingSource.VIP_ASSISTED)
+                    .listingSource(listingSource)
                     .listingStatus(getListingStatus(productData.getStatus()))
                     .build();
             CreateListing(listTrans);
