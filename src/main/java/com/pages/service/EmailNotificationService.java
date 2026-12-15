@@ -2033,6 +2033,226 @@ public class EmailNotificationService {
         );
     }
 
+    @Async
+    public void sendSellerManagedShipmentInstructions(
+            String email,
+            String sellerName,
+            String orderNumber,
+            String product,
+            String buyerName,
+            String deliveryAddress
+    ) {
+
+        // =====================================================
+        // 1. PREPARE EMAIL CONTENT
+        // =====================================================
+
+        String safeSellerName = escapeHtml(
+                sellerName == null ? "" : sellerName.trim()
+        );
+
+        String safeOrderNumber = escapeHtml(
+                orderNumber == null ? "" : orderNumber
+        );
+
+        String safeProduct = escapeHtml(
+                product == null ? "" : product
+        );
+
+        String safeBuyerName = escapeHtml(
+                buyerName == null ? "" : buyerName
+        );
+
+        String safeDeliveryAddress = escapeHtml(
+                deliveryAddress == null ? "" : deliveryAddress
+        );
+
+        String shipmentUrl = frontEndUrl + "/account/shipments";
+
+        String subject =
+                "Kasoa.pl — Przygotuj produkt do wysyłki #"
+                        + orderNumber;
+
+        String greeting = safeSellerName.isBlank()
+                ? "Dziękujemy za potwierdzenie dostępności produktu!"
+                : "Witaj, " + safeSellerName + "!";
+
+        // =====================================================
+        // 2. ORDER INFORMATION
+        // =====================================================
+
+        String orderInformation = panel(
+                Tone.NEUTRAL,
+
+                label("Numer zamówienia")
+
+                        + el(
+                        "div",
+                        "font-size:18px;line-height:26px;"
+                                + "font-weight:700;color:"
+                                + BRAND + ";",
+                        safeOrderNumber
+                )
+
+                        + divider()
+
+                        + label("Produkt")
+
+                        + p(strong(safeProduct))
+        );
+
+        // =====================================================
+        // 3. BUYER DELIVERY INFORMATION
+        // =====================================================
+
+        String deliveryInformation = section(
+                "Dane do wysyłki",
+
+                panel(
+                        Tone.NEUTRAL,
+
+                        label("Odbiorca")
+
+                                + p(strong(safeBuyerName))
+
+                                + divider()
+
+                                + label("Adres dostawy i dane kontaktowe")
+
+                                + p(safeDeliveryAddress)
+                )
+
+                        + muted(
+                        "Dane odbiorcy zostały udostępnione "
+                                + "wyłącznie w celu realizacji "
+                                + "wysyłki zamówienia."
+                )
+        );
+
+        // =====================================================
+        // 4. SHIPMENT INSTRUCTIONS
+        // =====================================================
+
+        String shipmentInstructions = section(
+                "Co należy teraz zrobić?",
+
+                p("1. Przygotuj i odpowiednio zabezpiecz "
+                        + "produkt do wysyłki.")
+
+                        + p("2. Wyślij produkt na podany "
+                        + "adres dostawy.")
+
+                        + p("3. Po nadaniu przesyłki zaloguj się "
+                        + "na swoje konto na Kasoa.pl "
+                        + "i przejdź do zakładki „Przesyłki”.")
+
+                        + p("4. Wybierz odpowiednią przesyłkę "
+                        + "i uzupełnij następujące informacje:")
+
+                        + p("• Nazwa przewoźnika.")
+
+                        + p("• Numer śledzenia przesyłki.")
+
+                        + p("• Status przesyłki – Wysłano.")
+
+                        + spacer(12)
+
+                        + p(strong(
+                        "Pamiętaj o aktualizowaniu statusu przesyłki!"
+                ))
+
+                        + p("Aktualizuj status przesyłki "
+                        + "zgodnie z rzeczywistym przebiegiem dostawy.")
+        );
+
+        // =====================================================
+        // 5. SHIPMENT MANAGEMENT
+        // =====================================================
+
+        String shipmentManagement = section(
+                "Zarządzaj przesyłką",
+
+                p("Dane przewoźnika, numer śledzenia "
+                        + "oraz status przesyłki możesz aktualizować "
+                        + "w zakładce „Przesyłki” "
+                        + "na swoim koncie na Kasoa.pl.")
+
+                        + el(
+                        "div",
+                        "font-size:16px;line-height:24px;"
+                                + "font-weight:700;color:"
+                                + BRAND + ";",
+
+                        "<a href=\"" + shipmentUrl + "\" "
+                                + "style=\"color:" + BRAND + ";\">"
+                                + "Przejdź do przesyłek</a>"
+                )
+
+                        + muted(
+                        "Aktualne informacje o przesyłce "
+                                + "umożliwiają kupującemu "
+                                + "śledzenie dostawy produktu."
+                )
+        );
+
+        // =====================================================
+        // 6. BUILD EMAIL
+        // =====================================================
+
+        String html =
+                badge(
+                        "Wymagana akcja",
+                        Tone.ALERT
+                )
+
+                        + h1("Przygotuj produkt do wysyłki")
+
+                        + lead(greeting)
+
+                        + p("Dostępność produktu została potwierdzona. "
+                        + "Możesz teraz przystąpić "
+                        + "do realizacji wysyłki.")
+
+                        + orderInformation
+
+                        + deliveryInformation
+
+                        + shipmentInstructions
+
+                        + shipmentManagement
+
+                        + spacer(24)
+
+                        + el(
+                        "p",
+                        "margin:0;font-size:14px;line-height:22px;"
+                                + "color:" + BODY + ";",
+
+                        "Pozdrawiamy,<br>"
+                                + strong("Zespół Kasoa.pl")
+                                + "<br>www.kasoa.pl"
+                )
+
+                        + divider()
+
+                        + muted(
+                        "Kasoa.pl — prostszy sposób na kupowanie "
+                                + "i sprzedawanie.<br>"
+                                + "To automatyczne powiadomienie "
+                                + "dotyczące realizacji przesyłki."
+                );
+
+        // =====================================================
+        // 7. SEND EMAIL
+        // =====================================================
+
+        sendHtmlEmail(
+                email,
+                subject,
+                buildEmailLayout(html)
+        );
+    }
+
 /*
   * VIP ENROLMENT NOTIFICATION
  */

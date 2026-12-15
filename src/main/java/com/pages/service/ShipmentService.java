@@ -4,6 +4,7 @@ import com.pages.dto.*;
 import com.pages.enums.OrderItemStatus;
 import com.pages.enums.ShipmentConfirmationStatus;
 import com.pages.enums.ShipmentStatus;
+import com.pages.enums.ShippingCostPayer;
 import com.pages.exception.InvalidOperationException;
 import com.pages.model.*;
 import com.pages.repository.ReturnShipmentRepo;
@@ -24,11 +25,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -783,11 +786,13 @@ public class ShipmentService {
                                                         + " "
                                                         + shipment.getSeller().getUser().getLastName()
                                         )
+                                 .shippingCostPayer(shipment.getListingOrderItem().getShippingCostPayer())
                                         .shippedAt(shipment.getShippedAt())
                                         .itemSize(shipment.getItemSize().name())
                                         .trackingNumber(shipment.getTrackingNumber())
                                         .status(shipment.getShipmentStatus())
                                  .confirmationStatus(confirmation)
+                                 .shippingMethod(shipment.getShippingMethod())
                                         .orderNumber(
                                                 shipment.getListingOrderItem()
                                                         .getListingOrder()
@@ -998,6 +1003,7 @@ public class ShipmentService {
                             .shipmentId(shipment.getId())
                             .shipmentMethod(shipment.getShippingMethod())
                             .productName(orderItem.getProductNameSnapshot())
+                            .shippingCostPayer(orderItem.getShippingCostPayer())
                             .orderNumber(orderItem.getListingOrder().getOrderNumber())
                             .build();
                 })
@@ -1052,91 +1058,242 @@ public class ShipmentService {
 
 
     @Transactional
-    public boolean updateAndOrderCourierConfirmation(ShipmentConfirmationRequest request) {
+    public boolean updateAndOrderCourierConfirmation(
+            ShipmentConfirmationRequest request
+    ) {
 
-        try{
-            // 1. Guard clause for malformed or empty payloads
-            if (request == null || request.getShipmentIds() == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,getMessage("api_errors.shipment.missing_info"));
+        // 1. Validate request and token
+        if (request == null
+                || !StringUtils.hasText(request.getToken())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    getMessage("api_errors.shipment.missing_info")
+            );
+        }
+
+        String token = request.getToken();
+        Instant now = Instant.now();
+
+        // 2. Validate and lock token
+        SellerShipmentToken sellerShipmentToken =
+                sellerShipmentTokenRepo.findByTokenForUpdate(token)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.BAD_REQUEST,
+                                getMessage("api_errors.shipment.invalid_token")
+                        ));
+
+        if (sellerShipmentToken.getExpiresAt() == null
+                || !sellerShipmentToken.getExpiresAt().isAfter(now)
+                || sellerShipmentToken.getUsedAt() != null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    getMessage("api_errors.shipment.token_expired_or_used")
+            );
+        }
+
+        // 3. Retrieve all shipments associated with the token
+        List<SellerShipment> itemsToShip =
+                sellerShipmentRepo.findBySellerShipmentTokenToken(token);
+
+        // Empty selection means all products are unavailable.
+        // Missing shipmentIds must not accidentally cancel all orders.
+        if (request.getShipmentIds() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    getMessage("api_errors.shipment.missing_info")
+            );
+        }
+
+        Set<Long> requestedIds =
+                new HashSet<>(request.getShipmentIds());
+
+        Set<Long> allowedIds = itemsToShip.stream()
+                .map(SellerShipment::getId)
+                .collect(Collectors.toSet());
+
+        // Prevent confirmation of shipments belonging to another token
+        if (!allowedIds.containsAll(requestedIds)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    getMessage("api_errors.shipment.invalid_items")
+            );
+        }
+
+        // 4. Separate confirmed and unconfirmed shipments
+        List<SellerShipment> confirmedShipments =
+                itemsToShip.stream()
+                        .filter(item ->
+                                requestedIds.contains(item.getId()))
+                        .toList();
+
+        List<SellerShipment> itemsToCancel =
+                itemsToShip.stream()
+                        .filter(item ->
+                                !requestedIds.contains(item.getId()))
+                        .toList();
+
+        // 5. Determine whether a pickup address is required
+        boolean requiresPickupAddress =
+                confirmedShipments.stream().anyMatch(item ->
+                        !item.getListingOrderItem().getShippingCostPayer().equalsIgnoreCase(
+                                                       ShippingCostPayer.SELLER.name())
+                                || "personal_pickup".equalsIgnoreCase(
+                                item.getShippingMethod()
+                        )
+                );
+
+        var pickup = request.getPickupAddress();
+
+        String sellerAddress = null;
+
+        // Validate pickup address only when required
+        if (requiresPickupAddress) {
+
+            if (pickup == null
+                    || !StringUtils.hasText(request.getName())
+                    || !StringUtils.hasText(pickup.getStreet())
+                    || !StringUtils.hasText(pickup.getPostalCode())
+                    || !StringUtils.hasText(pickup.getCity())
+                    || !StringUtils.hasText(pickup.getCountry())
+                    || !StringUtils.hasText(pickup.getContact())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        getMessage("api_errors.shipment.missing_info")
+                );
             }
 
-            String token = request.getToken();
+            sellerAddress = String.join(
+                    ", ",
+                    request.getName().trim(),
+                    pickup.getStreet().trim(),
+                    pickup.getPostalCode().trim(),
+                    pickup.getCity().trim(),
+                    pickup.getCountry().trim()
+            );
+        }
 
-            SellerShipmentToken sellerShipmentToken= sellerShipmentTokenRepo.findByTokenForUpdate(token)
-                    .orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,getMessage("api_errors.shipment.invalid_token")));
+        // 6. Confirm token usage
+        sellerShipmentToken.setUsedAt(now);
 
-            if(sellerShipmentToken.getExpiresAt().isBefore(Instant.now()) || sellerShipmentToken.getUsedAt()!=null){
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,getMessage("api_errors.shipment.token_expired_or_used"));
+        sellerShipmentToken.setShipmentConfirmationStatus(
+                ShipmentConfirmationStatus.CONFIRMED
+        );
+
+        sellerShipmentTokenRepo.save(sellerShipmentToken);
+
+        // 7. Process confirmed shipments
+        for (SellerShipment itemToShip : confirmedShipments) {
+
+            boolean sellerPaid =
+                    itemToShip.getListingOrderItem().getShippingCostPayer().equalsIgnoreCase(
+                            ShippingCostPayer.SELLER.name());
+
+            boolean personalPickup =
+                    "personal_pickup".equalsIgnoreCase(
+                            itemToShip.getShippingMethod()
+                    );
+
+            itemToShip.setSellerComment(request.getComment());
+
+            // Seller arranges and pays for shipping.
+            // No pickup address is required.
+            if (sellerPaid && !personalPickup) {
+
+                sellerShipmentRepo.save(itemToShip);
+
+                var orderItem = itemToShip.getListingOrderItem();
+                var order = orderItem.getListingOrder();
+
+                emailNotificationService
+                        .sendSellerManagedShipmentInstructions(
+                                orderItem.getSeller().getUser().getUsername(),
+                                orderItem.getSellerNameSnapshot(),
+                                order.getOrderNumber(),
+                                orderItem.getProductNameSnapshot(),
+                                order.getBuyerNameSnapshot(),
+                                order.getShippingAddress()
+                        );
+
+                continue;
             }
-            //confirm token usage to prevent reuse
-            sellerShipmentToken.setUsedAt(Instant.now());
-            sellerShipmentToken.setShipmentConfirmationStatus(ShipmentConfirmationStatus.CONFIRMED);
-            sellerShipmentTokenRepo.save(sellerShipmentToken);
 
-            // 2.Construct the immutable string ONCE outside the loop
-            var pickup = request.getPickupAddress();
-            String sellerAddress = String.join(", ",
-                    request.getName(),
-                    pickup.getStreet(),
-                    pickup.getPostalCode(),
-                    pickup.getCity(),
-                    pickup.getCountry()
+            // Buyer-paid shipping or personal collection
+            itemToShip.setCollectionAddress(sellerAddress);
+
+            SellerShipment updateData =
+                    sellerShipmentRepo.save(itemToShip);
+
+            // Personal collection notifications
+            if (personalPickup) {
+
+                var orderItem = itemToShip.getListingOrderItem();
+                var order = orderItem.getListingOrder();
+
+                String product =
+                        orderItem.getProductNameSnapshot();
+
+                String email =
+                        order.getBuyer().getUsername();
+
+                String name =
+                        order.getBuyerNameSnapshot();
+
+                String orderNumber =
+                        order.getOrderNumber();
+
+                // Notify buyer about personal collection
+                emailNotificationService
+                        .sendCollectionNotificationToBuyer(
+                                email,
+                                name,
+                                orderNumber,
+                                product,
+                                updateData.getCollectionAddress(),
+                                pickup.getContact(),
+                                updateData.getSellerComment()
+                        );
+
+                // Notify seller about personal collection
+                String sellerEmail =
+                        orderItem.getSeller()
+                                .getUser()
+                                .getUsername();
+
+                String sellerName =
+                        orderItem.getSellerNameSnapshot();
+
+                emailNotificationService
+                        .sendPersonalCollectionDeliveryInstructionToSeller(
+                                sellerEmail,
+                                sellerName,
+                                orderNumber,
+                                product
+                        );
+            }
+        }
+
+        // 8. Cancel unconfirmed shipments
+        for (SellerShipment unconfirmedItem : itemsToCancel) {
+
+            unconfirmedItem.setShipmentStatus(
+                    ShipmentStatus.CANCELLED
             );
 
-            // 3.  Fetch all shipments in a SINGLE database query round-trip
-            List<SellerShipment> itemsToShip =
-                    sellerShipmentRepo.findBySellerShipmentTokenToken(request.getToken());
-
-            List<SellerShipment> confirmedShipments =
-                    sellerShipmentRepo.findAllById(request.getShipmentIds());
-
-            Set<Long> confirmedIds = confirmedShipments.stream()
-                    .map(SellerShipment::getId)
-                    .collect(Collectors.toSet());
-
-            // orders to cancel because seller did not confirm
-            List<SellerShipment> itemsToCancel = itemsToShip.stream()
-                    .filter(item -> !confirmedIds.contains(item.getId()))
-                    .toList();
-
-
-            // 4. Update the entities in memory
-            for (SellerShipment itemToShip : confirmedShipments) {
-                itemToShip.setCollectionAddress(sellerAddress);
-                itemToShip.setSellerComment(request.getComment());
-                SellerShipment updateData =sellerShipmentRepo.save(itemToShip);
-
-                if(itemToShip.getShippingMethod().equalsIgnoreCase("personal_pickup")){
-                    String product = itemToShip.getListingOrderItem().getProductNameSnapshot();
-                    String email = itemToShip.getListingOrderItem().getListingOrder().getBuyer().getUsername();
-                    String name = itemToShip.getListingOrderItem().getListingOrder().getBuyerNameSnapshot();
-                    String orderNumber = itemToShip.getListingOrderItem().getListingOrder().getOrderNumber();
-
-                    //notify buyer of where and when to collect item
-                    emailNotificationService.sendCollectionNotificationToBuyer(email,name,orderNumber,product
-                            ,updateData.getCollectionAddress(),pickup.getContact(),updateData.getSellerComment());
-
-
-                    //update seller on final steps after handing item to buyer
-                    String sellerEmail = itemToShip.getListingOrderItem().getSeller().getUser().getUsername();
-                    String sellerName= itemToShip.getListingOrderItem().getSellerNameSnapshot();
-                    emailNotificationService.sendPersonalCollectionDeliveryInstructionToSeller(sellerEmail,sellerName,orderNumber,product);
-                }
-            }
-
-            //cancel unfulfilled orders
-            // 4. Update the entities in memory
-            for (SellerShipment unConfirmedItem : itemsToCancel) {
-                unConfirmedItem.setShipmentStatus(ShipmentStatus.CANCELLED);
-                sellerShipmentRepo.save(unConfirmedItem);
-            }
-
-            itemsToCancel.stream().map(SellerShipment::getListingOrderItem)
-                    .forEach(listingOrderService::cancelUnconfirmedShipment);
-            return true;
-        }catch (Exception e){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,e.getMessage());
+            sellerShipmentRepo.save(unconfirmedItem);
         }
+
+        // 9. Cancel corresponding order items
+        itemsToCancel.stream()
+                .map(SellerShipment::getListingOrderItem)
+                .forEach(
+                        listingOrderService::cancelUnconfirmedShipment
+                );
+
+        return true;
     }
 
 

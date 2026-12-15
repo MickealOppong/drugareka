@@ -1,6 +1,5 @@
 package com.pages.dto;
 
-import com.pages.enums.CartStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -27,4 +26,5 @@ public class CartItemDto {
     private BigDecimal shipping;
     private Long sellerId;
     private Long quantity;
+    private String shippingCostPayer;
 }

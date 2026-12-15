@@ -86,5 +86,6 @@ public class ProductData {
 
     private String collectionCity;
     private String token;
+    private String shippingCostPayer;
 
 }

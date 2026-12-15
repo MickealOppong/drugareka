@@ -2,7 +2,6 @@ package com.pages.model;
 
 import com.pages.enums.OrderItemStatus;
 import com.pages.enums.ReceiptConfirmationStatus;
-import com.pages.enums.ShippingMethod;
 import com.pages.util.LogEntity;
 import jakarta.persistence.*;
 import lombok.*;
@@ -54,6 +53,7 @@ public class ListingOrderItem extends LogEntity {
 
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal shippingCost;
+    private String shippingCostPayer;
     private Long listingId;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -84,6 +84,7 @@ public class ListingOrderItem extends LogEntity {
     private Instant receiptConfirmedAt;
 
     private Instant receiptConfirmationReminderSentAt;
+
 
 
 

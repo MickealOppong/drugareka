@@ -2,61 +2,38 @@ package com.pages.controller;
 
 import com.pages.dto.*;
 import com.pages.service.*;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Set;
 
 @Slf4j
 @RestController
 @RequestMapping("/api/store")
-
+@RequiredArgsConstructor
 public class StoreController {
 
-    @Autowired
-    private InventoryItemService inventoryItemService;
-    @Autowired
-    private InventoryItemPriceService inventoryItemPriceService;
-    @Autowired
-    private ProductCatalogService productCatalogService;
-
-    @Autowired
-    private ProductConditionService productConditionService;
-    @Autowired
-    private BrandService brandService;
-    @Autowired
-    private MediaService mediaService;
-    @Autowired
-    private CategoryService categoryService;
-    @Autowired
-    private AppUserDetailsService appUserDetailsService;
-    @Autowired
-    private SellerProfileService sellerProfileService;
-    @Autowired
-    private PricingService pricingService;
-    @Autowired
-    private ListingTransactionService listingTransactionService;
-
-    @Autowired
-    private WishListService wishListService;
-
-    @Autowired
-    private ListingOrderService listingOrderService;
-
-    @Autowired
-    private ShipmentService shipmentService;
-
-    @Autowired
-    private OrderReturnService orderReturnService;
-    @Autowired
-    private PaymentService paymentService;
-    @Autowired
-    private ListingEnquiryService listingEnquiryService;
+    private final InventoryItemService inventoryItemService;
+    private final InventoryItemPriceService inventoryItemPriceService;
+    private final ProductCatalogService productCatalogService;
+    private final ProductConditionService productConditionService;
+    private final BrandService brandService;
+    private final MediaService mediaService;
+    private final CategoryService categoryService;
+    private final AppUserDetailsService appUserDetailsService;
+    private final SellerProfileService sellerProfileService;
+    private final PricingService pricingService;
+    private final ListingTransactionService listingTransactionService;
+    private final WishListService wishListService;
+    private final ListingOrderService listingOrderService;
+    private final ShipmentService shipmentService;
+    private final OrderReturnService orderReturnService;
+    private final PaymentService paymentService;
+    private final ListingEnquiryService listingEnquiryService;
 
 
 

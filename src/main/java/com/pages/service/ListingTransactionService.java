@@ -312,11 +312,16 @@ public class ListingTransactionService {
 // =====================================================
 // 9. UPDATE INVENTORY
 // =====================================================
+
+            ShippingCostPayer payer = productData
+                    .getShippingCostPayer().equalsIgnoreCase("buyer")?ShippingCostPayer.BUYER:ShippingCostPayer.SELLER;
+
             inventoryItem.setDeliveryInfo(productData.getShippingInfo());
             inventoryItem.setItemSize(inventoryItemService.getItemDimension(productData.getItemSize()));
             inventoryItem.setPersonalCollectionAvailable(productData.isPersonalCollectionAvailable());
             inventoryItem.setCollectionCity(productData.getCollectionCity());
             inventoryItem.setQuantity(productData.getQuantity());
+            inventoryItem.setShippingCostPayer(payer);
 
             if (StringUtils.hasText(productData.getProductionYear())) {
                 inventoryItem.setProductionYear(productData.getProductionYear());
@@ -904,6 +909,7 @@ public class ListingTransactionService {
                     .collectionCity(productData.getCollectionCity())
                     .productionYear(productData.getProductionYear())
                     .model(productData.getModel())
+                    .shippingCostPayer(productData.getShippingCostPayer())
                     .itemNumber(productData.getItemNumber())
                     .status(InventoryStatus.AVAILABLE)
                     .build();

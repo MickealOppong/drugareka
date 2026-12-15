@@ -1,9 +1,11 @@
 package com.pages.service;
 
-import com.pages.dto.*;
+import com.pages.dto.CartItemDto;
+import com.pages.dto.CartResponse;
+import com.pages.dto.OrderDto;
+import com.pages.dto.OrderPageDto;
 import com.pages.enums.*;
 import com.pages.model.*;
-import com.pages.model.OrderConfirmationException;
 import com.pages.repository.*;
 import com.pages.specs.ListingOrderSpecs;
 import jakarta.transaction.Transactional;
@@ -17,7 +19,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.parameters.P;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -26,8 +27,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-
-import static java.util.Arrays.stream;
 
 
 @Slf4j
@@ -207,6 +206,7 @@ public class ListingOrderService {
                    .serviceCharge(cartItem.getServiceCharge())
                    .sellerNameSnapshot(sellerName)
                    .shippingMethod(cart.getShippingMethod())
+                   .shippingCostPayer(inventoryItem.getShippingCostPayer().name())
                    .quantity(cartItem.getQuantity())
                    .productBrandSnapshot(
                            inventoryItem.getProductCatalog()

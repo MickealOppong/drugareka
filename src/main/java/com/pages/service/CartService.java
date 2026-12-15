@@ -6,8 +6,6 @@ import com.pages.model.*;
 import com.pages.repository.CartItemRepo;
 import com.pages.repository.CartRepo;
 import com.pages.repository.ListingTransactionRepo;
-import com.pages.repository.SellerProfileRepo;
-import com.pages.util.ShippingOption;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
@@ -596,104 +594,161 @@ public class CartService {
     }
     @Transactional(readOnly = true)
     public CartResponse getCart(Jwt jwt) {
-        if (jwt != null) {
-            AppUser buyer = appUserDetailsService.getAppUserByUsername(jwt.getSubject());
-            Cart cart = cartRepository.findByBuyerIdAndStatus(buyer.getId(), CartStatus.ACTIVE).orElse(null);
-            if (cart == null) {
-                return null;
-            }
-            AddressResponse address = globalAddressService.getAddress(buyer);
-            List<CartItemDto> flatCartItemDtoList = new ArrayList<>();
-            List<CartItem> rawCartItems = cartItemRepository.findAllByCartBuyerId(buyer.getId());
-            if (rawCartItems.isEmpty()) {
-                return CartResponse.builder()
-                        .cartId(cart.getId())
-                        .status(cart.getStatus())
-                        .address(address)
-                        .shippingMethod(cart.getDeliveryOption().name())
-                        .cartItemList(flatCartItemDtoList)
-                        .build();
-            }
-            Map<Long, List<CartItem>> itemsGroupedBySeller = rawCartItems.stream()
-                    .collect(Collectors.groupingBy(cartItem -> {
-                        ListingTransaction listing = transactionRepository.findById(cartItem.getListingId())
-                                .orElseThrow(() -> new IllegalArgumentException(
-                                        messageSource.getMessage("cart.listing.not_found", new Object[]{cartItem.getListingId()}, "Listing not found.", LocaleContextHolder.getLocale())
-                                ));
-                        return listing.getInventory().getSeller().getId();
-                    }));
 
+        if (jwt == null) {
+            return CartResponse.builder()
+                    .cartItemList(new ArrayList<>())
+                    .address(null)
+                    .cartId(null)
+                    .build();
+        }
 
-            for (Map.Entry<Long, List<CartItem>> sellerGroup
-                    : itemsGroupedBySeller.entrySet()) {
+        AppUser buyer = appUserDetailsService
+                .getAppUserByUsername(jwt.getSubject());
 
-                List<CartItem> bundledItems = sellerGroup.getValue();
+        Cart cart = cartRepository
+                .findByBuyerIdAndStatus(
+                        buyer.getId(),
+                        CartStatus.ACTIVE
+                )
+                .orElse(null);
 
-                BigDecimal bundleValue = bundledItems.stream()
-                        .map(CartItem::getPrice)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (cart == null) {
+            return null;
+        }
 
-                // Calculate the service charge once for this seller's bundle.
-                BigDecimal bundleServiceCharge =
-                        pricingService.getServiceCharge(bundleValue);
+        AddressResponse address =
+                globalAddressService.getAddress(buyer);
 
-                BigDecimal bundleShipping =shippingOptionService.calculateStandardShippingPrice(bundledItems,cart.getDeliveryOption().name());
+        List<CartItemDto> flatCartItemDtoList = new ArrayList<>();
 
-                for (int i = 0; i < bundledItems.size(); i++) {
+        List<CartItem> rawCartItems =
+                cartItemRepository.findAllByCartBuyerId(buyer.getId());
 
-                    CartItem cartItem = bundledItems.get(i);
-
-                    MediaResponse media = mediaService.getListingMainImage(
-                            cartItem.getInventoryItem().getId()
-                    );
-
-                    InventoryItem inventoryItem =
-                            inventoryItemService.getInventoryItem(
-                                    cartItem.getInventoryItem().getId(),
-                                    InventoryStatus.AVAILABLE
-                            );
-
-                    String productName = inventoryItem != null
-                            ? inventoryItem.getProductCatalog().getName()
-                            : null;
-
-                    boolean firstItem = i == 0;
-
-                    CartItemDto dto = CartItemDto.builder()
-                            .price(cartItem.getPrice())
-                            .listingId(cartItem.getListingId())
-                            .cartItemId(cartItem.getId())
-                            .inventoryId(cartItem.getInventoryItem().getId())
-                            .shipping(firstItem
-                                    ? bundleShipping
-                                    : BigDecimal.ZERO)
-                            .serviceCharge(firstItem
-                                    ? bundleServiceCharge
-                                    : BigDecimal.ZERO)
-                            .image(media != null ? media.getImage() : null)
-                            .productName(productName)
-                            .quantity(cartItem.getQuantity())
-                            .reservedUntil(cartItem.getReservedUntil())
-                            .sellerId(cartItem.getInventoryItem().getSeller().getId())
-                            .build();
-
-                    flatCartItemDtoList.add(dto);
-                }
-            }
-
+        if (rawCartItems.isEmpty()) {
             return CartResponse.builder()
                     .cartId(cart.getId())
                     .status(cart.getStatus())
                     .address(address)
-                    .buyerId(cart.getBuyer().getId())
                     .shippingMethod(cart.getDeliveryOption().name())
                     .cartItemList(flatCartItemDtoList)
                     .build();
         }
+
+        // Group cart items by seller directly from inventory.
+        Map<Long, List<CartItem>> itemsGroupedBySeller =
+                rawCartItems.stream()
+                        .collect(Collectors.groupingBy(cartItem ->
+                                cartItem.getInventoryItem()
+                                        .getSeller()
+                                        .getId()
+                        ));
+
+        for (Map.Entry<Long, List<CartItem>> sellerGroup
+                : itemsGroupedBySeller.entrySet()) {
+
+            List<CartItem> bundledItems = sellerGroup.getValue();
+
+            // Calculate service charge for all items in the bundle.
+            BigDecimal bundleValue = bundledItems.stream()
+                    .map(CartItem::getPrice)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal bundleServiceCharge =
+                    pricingService.getServiceCharge(bundleValue);
+
+            // Only include items whose shipping is paid by the buyer.
+            // Null defaults to BUYER for existing inventory records.
+            List<CartItem> buyerPaidShippingItems = bundledItems.stream()
+                    .filter(cartItem ->
+                            cartItem.getInventoryItem()
+                                    .getShippingCostPayer()
+                                    != ShippingCostPayer.SELLER
+                    )
+                    .toList();
+
+            BigDecimal bundleShipping =
+                    buyerPaidShippingItems.isEmpty()
+                            ? BigDecimal.ZERO
+                            : shippingOptionService
+                            .calculateStandardShippingPrice(
+                                    buyerPaidShippingItems,
+                                    cart.getDeliveryOption().name()
+                            );
+
+            boolean shippingChargeAssigned = false;
+
+            for (int i = 0; i < bundledItems.size(); i++) {
+
+                CartItem cartItem = bundledItems.get(i);
+
+                InventoryItem cartInventoryItem =
+                        cartItem.getInventoryItem();
+
+                ShippingCostPayer shippingCostPayer =
+                        cartInventoryItem.getShippingCostPayer();
+
+                if (shippingCostPayer == null) {
+                    shippingCostPayer = ShippingCostPayer.BUYER;
+                }
+
+                MediaResponse media =
+                        mediaService.getListingMainImage(
+                                cartInventoryItem.getId()
+                        );
+
+                InventoryItem inventoryItem =
+                        inventoryItemService.getInventoryItem(
+                                cartInventoryItem.getId(),
+                                InventoryStatus.AVAILABLE
+                        );
+
+                String productName = inventoryItem != null
+                        ? inventoryItem.getProductCatalog().getName()
+                        : null;
+
+                boolean firstItem = i == 0;
+
+                BigDecimal itemShipping = BigDecimal.ZERO;
+
+                // Assign bundled shipping to the first buyer-paid item.
+                if (!shippingChargeAssigned
+                        && shippingCostPayer == ShippingCostPayer.BUYER) {
+
+                    itemShipping = bundleShipping;
+                    shippingChargeAssigned = true;
+                }
+
+                CartItemDto dto = CartItemDto.builder()
+                        .price(cartItem.getPrice())
+                        .listingId(cartItem.getListingId())
+                        .cartItemId(cartItem.getId())
+                        .inventoryId(cartInventoryItem.getId())
+                        .shipping(itemShipping)
+                        .shippingCostPayer(shippingCostPayer.name())
+                        .serviceCharge(
+                                firstItem
+                                        ? bundleServiceCharge
+                                        : BigDecimal.ZERO
+                        )
+                        .image(media != null ? media.getImage() : null)
+                        .productName(productName)
+                        .quantity(cartItem.getQuantity())
+                        .reservedUntil(cartItem.getReservedUntil())
+                        .sellerId(cartInventoryItem.getSeller().getId())
+                        .build();
+
+                flatCartItemDtoList.add(dto);
+            }
+        }
+
         return CartResponse.builder()
-                .cartItemList(new ArrayList<>())
-                .address(null)
-                .cartId(null)
+                .cartId(cart.getId())
+                .status(cart.getStatus())
+                .address(address)
+                .buyerId(cart.getBuyer().getId())
+                .shippingMethod(cart.getDeliveryOption().name())
+                .cartItemList(flatCartItemDtoList)
                 .build();
     }
 

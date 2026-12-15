@@ -15,4 +15,5 @@ public class ShipmentItemResponse {
     private String productName;
     private String status;
     private String shipmentMethod;
+    private String shippingCostPayer;
 }

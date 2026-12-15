@@ -32,4 +32,6 @@ public class InventoryItemRequest {
     private boolean personalCollectionAvailable;
 
     private String collectionCity;
+
+    private String shippingCostPayer;
 }

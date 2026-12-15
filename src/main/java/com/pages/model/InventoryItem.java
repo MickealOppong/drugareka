@@ -3,7 +3,7 @@ package com.pages.model;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.pages.enums.InventoryStatus;
 import com.pages.enums.ItemSize;
-import com.pages.enums.ShippingMethod;
+import com.pages.enums.ShippingCostPayer;
 import com.pages.util.LogEntity;
 import jakarta.persistence.*;
 import lombok.*;
@@ -69,6 +69,9 @@ public class InventoryItem extends LogEntity {
     private boolean personalCollectionAvailable;
 
     private String collectionCity;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ShippingCostPayer shippingCostPayer=ShippingCostPayer.BUYER;
 
 
 }
