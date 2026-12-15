@@ -1,7 +1,6 @@
 package com.pages.repository;
 
 import com.pages.model.AppUser;
-import com.pages.model.ListingTransaction;
 import com.pages.model.SellerProfile;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.*;
@@ -14,6 +13,8 @@ import java.util.Optional;
 @Repository
 public interface SellerProfileRepo extends JpaRepository<SellerProfile,Long>, JpaSpecificationExecutor<SellerProfile> {
 
+
+    boolean existsByUserId(Long userId);
     Optional<SellerProfile> findByUser(AppUser user);
     Optional<SellerProfile> findByUserId(Long userId);
 Optional<SellerProfile> findByStripeAccountId(String id);

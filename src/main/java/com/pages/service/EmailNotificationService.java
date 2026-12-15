@@ -2033,8 +2033,219 @@ public class EmailNotificationService {
         );
     }
 
+/*
+  * VIP ENROLMENT NOTIFICATION
+ */
+@Async
+public void notifyVipRegistration(
+        String email,
+        String firstName
+) {
 
+    // =====================================================
+    // 1. PREPARE EMAIL CONTENT
+    // =====================================================
 
+    String safeFirstName = escapeHtml(
+            firstName == null || firstName.isBlank()
+                    ? ""
+                    : firstName.trim()
+    );
+
+    String subject =
+            "Witamy w Kasoa VIP – wystawimy produkty za Ciebie!";
+
+    String greeting = safeFirstName.isBlank()
+            ? "Dziękujemy za dołączenie do Kasoa VIP!"
+            : "Witaj, " + safeFirstName + "!";
+
+    // =====================================================
+    // 2. PRODUCT SUBMISSION INSTRUCTIONS
+    // =====================================================
+
+    String submissionInstructions = section(
+            "Co należy przesłać?",
+
+            p("• Zdjęcia przedstawiające rzeczywisty stan produktu.")
+
+                    + p("• Informacje o stanie produktu oraz "
+                    + "ewentualnych wadach i uszkodzeniach.")
+
+                    + p("• Wymiary i przybliżoną wagę produktu "
+                    + "(szczególnie w przypadku mebli "
+                    + "i produktów wielkogabarytowych).")
+
+                    + p("• Oczekiwaną cenę sprzedaży.")
+
+                    + p("• Najniższą akceptowalną cenę sprzedaży.")
+
+                    + muted(
+                    "Minimalna akceptowalna cena nie jest widoczna "
+                            + "dla kupujących i umożliwia automatyczną "
+                            + "obsługę ofert cenowych bez konieczności "
+                            + "prowadzenia negocjacji."
+            )
+
+                    + spacer(12)
+
+                    + p(strong("Resztą zajmiemy się za Ciebie!"))
+
+                    + p("Przygotujemy tytuł i opis produktu, "
+                    + "dobierzemy odpowiednią kategorię "
+                    + "oraz opublikujemy ogłoszenie na Kasoa.pl.")
+    );
+
+    // =====================================================
+    // 3. CONTACT INFORMATION
+    // =====================================================
+
+    String contactInformation = section(
+            "Gdzie przesłać materiały?",
+
+            p("Wyślij zdjęcia i informacje na adres:")
+
+                    + el(
+                    "div",
+                    "font-size:16px;line-height:24px;"
+                            + "font-weight:700;color:"
+                            + BRAND + ";",
+
+                    "<a href=\"mailto:kontakt@kasoa.pl\" "
+                            + "style=\"color:" + BRAND + ";\">"
+                            + "kontakt@kasoa.pl</a>"
+            )
+
+                    + muted(
+                    "Skorzystaj z adresu e-mail użytego "
+                            + "podczas rejestracji w Kasoa VIP."
+            )
+    );
+
+    // =====================================================
+    // 4. NEXT STEPS
+    // =====================================================
+
+    String nextSteps = section(
+            "Co dalej?",
+
+            p("Po otrzymaniu materiałów przygotujemy "
+                    + "i opublikujemy Twoje ogłoszenie.")
+
+                    + p("Jeżeli będziemy potrzebować dodatkowych "
+                    + "informacji, skontaktujemy się z Tobą.")
+
+                    + p("O publikacji ogłoszenia poinformujemy "
+                    + "Cię drogą mailową.")
+
+                    + p("Po publikacji samodzielnie zarządzasz "
+                    + "ofertą i odpowiadasz za realizację "
+                    + "zamówień.")
+    );
+
+    // =====================================================
+    // 5. BUILD EMAIL
+    // =====================================================
+
+    String html =
+            badge(
+                    "✓ KASOA VIP",
+                    Tone.NEUTRAL
+            )
+
+                    + h1("Witamy w Kasoa VIP!")
+
+                    + lead(greeting)
+
+                    + p("Nie musisz samodzielnie tworzyć ogłoszeń. "
+                    + "Wystarczy przesłać nam zdjęcia "
+                    + "i kilka podstawowych informacji "
+                    + "o produkcie.")
+
+                    + panel(
+                    Tone.NEUTRAL,
+
+                    label("Minimalna cena wystawienia")
+
+                            + el(
+                            "div",
+                            "font-size:18px;line-height:26px;"
+                                    + "font-weight:700;color:"
+                                    + BRAND + ";",
+                            "300 zł"
+                    )
+
+                            + divider()
+
+                            + label("Koszt usługi VIP")
+
+                            + el(
+                            "div",
+                            "font-size:18px;line-height:26px;"
+                                    + "font-weight:700;color:"
+                                    + BRAND + ";",
+                            "0 zł"
+                    )
+
+                            + muted(
+                            "Usługa Kasoa VIP jest bezpłatna "
+                                    + "w okresie pilotażowym."
+                    )
+            )
+
+                    + submissionInstructions
+
+                    + contactInformation
+
+                    + nextSteps
+
+                    + section(
+                    "Ważne informacje",
+
+                    muted(
+                            "Przesyłając materiały, potwierdzasz, "
+                                    + "że produkt należy do Ciebie, "
+                                    + "jest dostępny do sprzedaży, "
+                                    + "a przekazane zdjęcia i informacje "
+                                    + "są prawdziwe, aktualne i zgodne "
+                                    + "z rzeczywistym stanem produktu. "
+                                    + "Pamiętaj o ujawnieniu wszystkich "
+                                    + "znanych wad i uszkodzeń."
+                    )
+            )
+
+                    + spacer(24)
+
+                    + p(strong("Czekamy na Twoje pierwsze produkty!"))
+
+                    + el(
+                    "p",
+                    "margin:0;font-size:14px;line-height:22px;"
+                            + "color:" + BODY + ";",
+
+                    "Pozdrawiamy,<br>"
+                            + strong("Zespół Kasoa VIP")
+                            + "<br>www.kasoa.pl"
+            )
+
+                    + divider()
+
+                    + muted(
+                    "Kasoa.pl — prostszy sposób na kupowanie "
+                            + "i sprzedawanie.<br>"
+                            + "To automatyczne powiadomienie "
+                            + "potwierdzające rejestrację w Kasoa VIP."
+            );
+
+    // =====================================================
+    // 6. SEND EMAIL
+    // =====================================================
+
+    sendHtmlEmail(
+            email,
+            subject,
+            buildEmailLayout(html)
+    );
+}
 
 
     /**

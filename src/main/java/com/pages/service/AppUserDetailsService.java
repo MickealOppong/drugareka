@@ -19,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -234,7 +235,9 @@ public class AppUserDetailsService implements UserDetailsService {
             }
 
             vipMembershipService.findOrCreate(appUser);
-
+            String vipEmail = appUser.getUsername();
+            String name = appUser.getFirstName()+" "+appUser.getLastName();
+            emailNotificationService.notifyVipRegistration(vipEmail, name);
             return appUser;
         }
 
@@ -258,7 +261,9 @@ public class AppUserDetailsService implements UserDetailsService {
         AppUser savedUser = appUserRepo.save(appUser);
 
         vipMembershipService.findOrCreate(savedUser);
-
+        String vipEmail = savedUser.getUsername();
+        String name = savedUser.getFirstName()+" "+savedUser.getLastName();
+        emailNotificationService.notifyVipRegistration(vipEmail, name);
         return savedUser;
     }
     @Transactional
@@ -711,29 +716,55 @@ public class AppUserDetailsService implements UserDetailsService {
 
 
 
-    public ResponseDto<Object> deleteUserById(Long userId){
+    public ResponseDto<Object> deleteUserById(Long userId) {
 
-        try{
-           AppUser appUser = appUserRepo.findById(userId).orElse(null);
-           if(appUser != null && appUser.isSysAdmin()){
-               throw  new InvalidOperationException("You cant delete system administrator");
-           }
-           if(appUser!=null ){
-               appUserRepo.deleteById(appUser.getId());
-               return ResponseDto.builder()
-                       .httpStatus(HttpStatus.OK.value())
-                       .message("user deleted")
-                       .build();
-           }
+        try {
+
+            AppUser appUser = appUserRepo.findById(userId)
+                    .orElse(null);
+
+            if (appUser == null) {
+                return ResponseDto.builder()
+                        .httpStatus(HttpStatus.NOT_FOUND.value())
+                        .message("User not found")
+                        .build();
+            }
+
+            if (appUser.isSysAdmin()) {
+                return ResponseDto.builder()
+                        .httpStatus(HttpStatus.FORBIDDEN.value())
+                        .message("You cannot delete a system administrator")
+                        .build();
+            }
+
+            if (sellerProfileRepo.existsByUserId(userId)) {
+                return ResponseDto.builder()
+                        .httpStatus(HttpStatus.CONFLICT.value())
+                        .message("Cannot delete user with an existing seller profile")
+                        .build();
+            }
+
+            appUserRepo.delete(appUser);
+            appUserRepo.flush();
+
             return ResponseDto.builder()
-                    .httpStatus(HttpStatus.BAD_REQUEST.value())
-                    .message("User not found")
+                    .httpStatus(HttpStatus.OK.value())
+                    .message("User deleted successfully")
                     .build();
 
-        }catch (Exception e){
+        } catch (DataIntegrityViolationException e) {
+
             return ResponseDto.builder()
-                    .httpStatus(HttpStatus.FORBIDDEN.value())
-                    .message(e.getMessage())
+                    .httpStatus(HttpStatus.CONFLICT.value())
+                    .message("Cannot delete user because other records "
+                            + "are associated with this account.")
+                    .build();
+
+        } catch (Exception e) {
+
+            return ResponseDto.builder()
+                    .httpStatus(HttpStatus.INTERNAL_SERVER_ERROR.value())
+                    .message("An error occurred while deleting the user.")
                     .build();
         }
     }
