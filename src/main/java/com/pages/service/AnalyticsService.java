@@ -4,18 +4,16 @@ import com.pages.dto.AdminDashboardDto;
 import com.pages.dto.AdminDashboardStatsDto;
 import com.pages.dto.AnalyticsDto;
 import com.pages.dto.SellingActivityResponse;
-import com.pages.enums.InventoryStatus;
 import com.pages.enums.ListingStatus;
 import com.pages.enums.OrderStatus;
-import com.pages.enums.ShipmentStatus;
 import com.pages.model.*;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
+
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.imageio.plugins.jpeg.JPEGImageReadParam;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
@@ -27,321 +25,585 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AnalyticsService {
 
-
     private final ListingTransactionService listingTransactionService;
-
     private final AppUserDetailsService appUserDetailsService;
-
     private final WishListService wishListService;
-
     private final ShipmentService shipmentService;
     private final SellerProfileService sellerProfileService;
-
     private final ListingOrderService listingOrderService;
     private final CategoryService categoryService;
     private final BrandService brandService;
-    private final  InventoryItemPriceService inventoryItemPriceService;
+    private final InventoryItemPriceService inventoryItemPriceService;
 
+    // =========================================================
+    // Utility methods
+    // =========================================================
 
-    private Long getSellerListingCount(Jwt jwt){
-
-        if(jwt ==null){
-            return 0L;
-        }
-        String username = jwt.getSubject();
-        AppUser currentUser = appUserDetailsService.getAppUserByUsername(username);
-        SellerProfile sellerProfile = sellerProfileService.getSellerProfile(currentUser.getId());
-        if(sellerProfile!=null){
-            return listingTransactionService.getSellerPublishedListingCount(sellerProfile.getId());
-        }
-        return 0L;
-
+    private long safeCount(Long value) {
+        return value != null ? value : 0L;
     }
 
-
-    private Long getWishlistCount(Jwt jwt){
-
-        return wishListService.getWishlistCount(jwt);
+    private BigDecimal safeAmount(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
     }
 
-
-
-    private Long itemSold(Jwt jwt){
-       return listingOrderService.mySalesCount(jwt);
-    }
-    private Long itemSoldCancelled(Jwt jwt){
-        return listingOrderService.mySalesCancelledCount(jwt);
+    private long roundAmount(BigDecimal value) {
+        return safeAmount(value)
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
     }
 
-    private Long orders(Jwt jwt){
-        return listingOrderService.myPurchaseCount(jwt);
+    private BigDecimal calculatePercentageChange(
+            long current,
+            long previous
+    ) {
+        return calculatePercentageChange(
+                BigDecimal.valueOf(current),
+                BigDecimal.valueOf(previous)
+        );
     }
 
+    private BigDecimal calculatePercentageChange(
+            BigDecimal current,
+            BigDecimal previous
+    ) {
+        current = safeAmount(current);
+        previous = safeAmount(previous);
 
-    private Long awaitingShipmentCount(Jwt jwt){
-      return   shipmentService.myShipments(jwt);
-    }
-
-    public AnalyticsDto dashboardAnalytics(Jwt jwt){
-
-        BigDecimal payout = sellerProfileService.outStandingPayout(jwt);
-
-        return AnalyticsDto.builder()
-                .itemSoldCount(itemSold(jwt))
-                .ordersCount(orders(jwt))
-                .listingCount(getSellerListingCount(jwt))
-                .itemSoldCancelledCount(itemSoldCancelled(jwt))
-                .wishlistCount(getWishlistCount(jwt))
-                .outstandingPayout(payout)
-                .awaitingShipmentCount(awaitingShipmentCount(jwt))
-                .build();
-    }
-
-    private ListingOrderItem getLastestSaleActivity(Jwt jwt){
-        if(jwt ==null){
-            return null;
-        }
-        String username = jwt.getSubject();
-        AppUser currentUser = appUserDetailsService.getAppUserByUsername(username);
-        SellerProfile sellerProfile = sellerProfileService.getSellerProfile(currentUser.getId());
-        if(sellerProfile!=null){
-            return listingOrderService.getRecentSaleBySeller(sellerProfile.getId());
-        }
-     return null;
-    }
-
-
-
-    private BigDecimal calculatePercentageChange(long current, long previous) {
-
-        if (previous == 0) {
-            return current > 0 ? BigDecimal.valueOf(100) : BigDecimal.ZERO;
-        }
-
-        return BigDecimal.valueOf(current - previous)
-                .multiply(BigDecimal.valueOf(100))
-                .divide(
-                        BigDecimal.valueOf(previous),
-                        2,
-                        RoundingMode.HALF_UP
-                );
-    }
-
-
-    private BigDecimal calculatePercentageChange(BigDecimal current, BigDecimal previous) {
-
-        if (previous==null || previous.compareTo(BigDecimal.ZERO)==0) {
-            return current.compareTo(BigDecimal.ZERO)>0 ? BigDecimal.valueOf(100) : BigDecimal.ZERO;
+        if (previous.signum() == 0) {
+            return current.signum() == 0
+                    ? BigDecimal.ZERO
+                    : null;
         }
 
         return current.subtract(previous)
                 .multiply(BigDecimal.valueOf(100))
-                .divide(
-                        previous,
-                        2,
-                        RoundingMode.HALF_UP
-                );
+                .divide(previous, 2, RoundingMode.HALF_UP);
     }
 
+    private AdminDashboardStatsDto.StatDto buildStats(
+            long current,
+            long previous
+    ) {
+        return AdminDashboardStatsDto.StatDto.builder()
+                .increase(current - previous)
+                .previousTotal(previous)
+                .total(current)
+                .percentageChange(
+                        calculatePercentageChange(current, previous)
+                )
+                .build();
+    }
+
+    private AdminDashboardStatsDto.StatDto buildMonetaryStats(
+            BigDecimal current,
+            BigDecimal previous
+    ) {
+        current = safeAmount(current);
+        previous = safeAmount(previous);
+
+        long currentRounded = roundAmount(current);
+        long previousRounded = roundAmount(previous);
+
+        return AdminDashboardStatsDto.StatDto.builder()
+                .increase(currentRounded - previousRounded)
+                .previousTotal(previousRounded)
+                .total(currentRounded)
+                .percentageChange(
+                        calculatePercentageChange(current, previous)
+                )
+                .build();
+    }
+
+    private AdminDashboardStatsDto.StatDto buildStaticStats(
+            long total
+    ) {
+        return AdminDashboardStatsDto.StatDto.builder()
+                .increase(0L)
+                .previousTotal(0L)
+                .total(total)
+                .percentageChange(BigDecimal.ZERO)
+                .build();
+    }
+
+    // =========================================================
+    // Seller profile
+    // =========================================================
+
+    private SellerProfile getSellerProfile(Jwt jwt) {
+
+        if (jwt == null || jwt.getSubject() == null) {
+            return null;
+        }
+
+        AppUser currentUser =
+                appUserDetailsService.getAppUserByUsername(
+                        jwt.getSubject()
+                );
+
+        if (currentUser == null) {
+            return null;
+        }
+
+        return sellerProfileService.getSellerProfile(
+                currentUser.getId()
+        );
+    }
+
+    private long getSellerListingCount(
+            SellerProfile sellerProfile
+    ) {
+        if (sellerProfile == null) {
+            return 0L;
+        }
+
+        return safeCount(
+                listingTransactionService
+                        .getSellerPublishedListingCount(
+                                sellerProfile.getId()
+                        )
+        );
+    }
+
+    // =========================================================
+    // User dashboard
+    // =========================================================
 
     @Transactional(readOnly = true)
-    public AdminDashboardDto adminDashboard(Jwt jwt){
-        if(jwt==null){
+    public AnalyticsDto dashboardAnalytics(Jwt jwt) {
+
+        if (jwt == null) {
+            return AnalyticsDto.builder()
+                    .itemSoldCount(0L)
+                    .ordersCount(0L)
+                    .listingCount(0L)
+                    .itemSoldCancelledCount(0L)
+                    .wishlistCount(0L)
+                    .outstandingPayout(BigDecimal.ZERO)
+                    .awaitingShipmentCount(0L)
+                    .build();
+        }
+
+        SellerProfile sellerProfile = getSellerProfile(jwt);
+
+        BigDecimal outstandingPayout =
+                sellerProfile != null
+                        ? safeAmount(
+                        sellerProfileService
+                                .outStandingPayout(jwt)
+                )
+                        : BigDecimal.ZERO;
+
+        return AnalyticsDto.builder()
+
+                .itemSoldCount(
+                        sellerProfile != null
+                                ? safeCount(
+                                listingOrderService
+                                        .mySalesCount(jwt)
+                        )
+                                : 0L
+                )
+
+                .ordersCount(
+                        safeCount(
+                                listingOrderService
+                                        .myPurchaseCount(jwt)
+                        )
+                )
+
+                .listingCount(
+                        getSellerListingCount(sellerProfile)
+                )
+
+                .itemSoldCancelledCount(
+                        sellerProfile != null
+                                ? safeCount(
+                                listingOrderService
+                                        .mySalesCancelledCount(jwt)
+                        )
+                                : 0L
+                )
+
+                .wishlistCount(
+                        safeCount(
+                                wishListService.getWishlistCount(jwt)
+                        )
+                )
+
+                .outstandingPayout(outstandingPayout)
+
+                .awaitingShipmentCount(
+                        sellerProfile != null
+                                ? safeCount(
+                                shipmentService.myShipments(jwt)
+                        )
+                                : 0L
+                )
+
+                .build();
+    }
+
+    // =========================================================
+    // Admin dashboard
+    // =========================================================
+
+    @Transactional(readOnly = true)
+    public AdminDashboardDto adminDashboard(Jwt jwt) {
+
+        if (jwt == null) {
             return AdminDashboardDto.builder().build();
         }
 
-        //time marker
         Instant current = Instant.now();
-        Instant previous = Instant.now().minus(30, ChronoUnit.DAYS);
 
-        //totalUsers
-       long currentUsers= appUserDetailsService.totalUsers(current);
-       long previousUsers = appUserDetailsService.totalUsers(previous);
-       BigDecimal usersChange= calculatePercentageChange(currentUsers,previousUsers);
-       //stats dto
-       AdminDashboardStatsDto.StatDto usersStats = AdminDashboardStatsDto.StatDto.builder()
-               .increase(currentUsers-previousUsers)
-               .previousTotal(previousUsers)
-               .total(currentUsers)
-               .percentageChange(usersChange)
-               .build();
+        Instant previous = current.minus(
+                30,
+                ChronoUnit.DAYS
+        );
 
-       //recent created users
-       List<AdminDashboardDto.RecentUserDto> newUSers = appUserDetailsService.getNewUsersCreated(previous,current)
-               .stream().map(newUser->{
-                   return  AdminDashboardDto.RecentUserDto.builder()
-                           .role(newUser.getRoles())
-                           .id(newUser.getUserId())
-                           .name(newUser.getFirstName()+" "+newUser.getLastName())
-                           .username(newUser.getEmail())
-                           .build();
-               }).toList();
+        // -----------------------------------------------------
+        // Users
+        // -----------------------------------------------------
 
+        long currentUsers = safeCount(
+                appUserDetailsService.totalUsers(current)
+        );
 
+        long previousUsers = safeCount(
+                appUserDetailsService.totalUsers(previous)
+        );
 
-       //listings
-       Long currentListings= listingTransactionService.totalListings(current);
-       Long previousListings = listingTransactionService.totalListings(previous);
-        BigDecimal listingChange= calculatePercentageChange(currentListings,previousListings);
+        AdminDashboardStatsDto.StatDto usersStats =
+                buildStats(currentUsers, previousUsers);
 
-        //stats dto
-        AdminDashboardStatsDto.StatDto listingStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase(currentListings-previousListings)
-                .previousTotal(previousListings)
-                .total(currentListings)
-                .percentageChange(listingChange)
-                .build();
+        // -----------------------------------------------------
+        // Sellers
+        // -----------------------------------------------------
 
-        //Active listings
-        Long currentActiveListings= listingTransactionService.totalActiveListings(ListingStatus.PUBLISHED,current);
-        Long previousActiveListings = listingTransactionService.totalActiveListings(ListingStatus.PUBLISHED,previous);
-        BigDecimal listingActiveChange= calculatePercentageChange(currentActiveListings,previousActiveListings);
+        long currentSellers = safeCount(
+                sellerProfileService.totalSellers(current)
+        );
 
-        //stats dro
-        AdminDashboardStatsDto.StatDto listingActiveStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase(currentActiveListings-previousActiveListings)
-                .previousTotal(previousActiveListings)
-                .total(currentActiveListings)
-                .percentageChange(listingActiveChange)
-                .build();
+        long previousSellers = safeCount(
+                sellerProfileService.totalSellers(previous)
+        );
 
-        //recent listings
-        List<AdminDashboardDto.RecentListingDto> newListings = listingTransactionService.getNewListings(previous,current)
-                .stream().map(newListing->{
-                    InventoryItemPrice priceService = inventoryItemPriceService.getPrices(newListing.getInventory().getId());
-                    return  AdminDashboardDto.RecentListingDto.builder()
-                            .price(priceService.getSellerNewPrice())
-                            .id(newListing.getId())
-                            .status(newListing.getListingStatus())
-                            .product(newListing.getInventory().getProductCatalog().getName())
-                            .seller(newListing.getInventory().getSeller().getFullLegalName())
-                            .build();
-                }).toList();
+        AdminDashboardStatsDto.StatDto sellersStats =
+                buildStats(currentSellers, previousSellers);
 
-       //orders
-        Long currentOrders = listingOrderService.totalOrders(current);
-        Long previousOrders = listingOrderService.totalOrders(previous);
-        BigDecimal OrdersChange= calculatePercentageChange(currentOrders,previousOrders);
+        // -----------------------------------------------------
+        // Total listings
+        // -----------------------------------------------------
 
-        //orders dro
-        AdminDashboardStatsDto.StatDto ordersStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase(currentOrders-previousOrders)
-                .previousTotal(previousOrders)
-                .total(currentOrders)
-                .percentageChange(OrdersChange)
-                .build();
+        long currentListings = safeCount(
+                listingTransactionService.totalListings(current)
+        );
 
-        //sales
-        BigDecimal currentSales = listingOrderService.totalSales(current,OrderStatus.PAID);
-        BigDecimal previousSales = listingOrderService.totalSales(previous,OrderStatus.PAID);
-        BigDecimal salesChange= calculatePercentageChange(currentSales,previousSales);
+        long previousListings = safeCount(
+                listingTransactionService.totalListings(previous)
+        );
 
-        long currentSalesAmount = currentSales.setScale(0, RoundingMode.HALF_UP).longValueExact();
-        long previousSalesAmount = previousSales.setScale(0, RoundingMode.HALF_UP).longValueExact();
+        AdminDashboardStatsDto.StatDto listingStats =
+                buildStats(currentListings, previousListings);
 
-        //Sales dro
-        AdminDashboardStatsDto.StatDto salesStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase( currentSales.subtract(previousSales).longValue())
-                .previousTotal(previousSalesAmount)
-                .total(currentSalesAmount)
-                .percentageChange(salesChange)
-                .build();
+        // -----------------------------------------------------
+        // Published listings
+        // -----------------------------------------------------
 
-        //categories
-        Long totalCategories = categoryService.totalCategories();
-        //category stats
-        AdminDashboardStatsDto.StatDto categoryStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase( 0)
-                .previousTotal(0)
-                .total(totalCategories)
-                .percentageChange(BigDecimal.ZERO)
-                .build();
+        long currentActiveListings = safeCount(
+                listingTransactionService.totalActiveListings(
+                        ListingStatus.PUBLISHED,
+                        current
+                )
+        );
 
-        //brands
-        Long totalBrands = brandService.totalBrand();
-        //brand dro
-        AdminDashboardStatsDto.StatDto brandStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase( 0)
-                .previousTotal(0)
-                .total(totalBrands)
-                .percentageChange(BigDecimal.ZERO)
-                .build();
+        long previousActiveListings = safeCount(
+                listingTransactionService.totalActiveListings(
+                        ListingStatus.PUBLISHED,
+                        previous
+                )
+        );
 
-        //sellers
-        long currentSellers = sellerProfileService.totalSellers(current);
-        long previousSellers = sellerProfileService.totalSellers(previous);
-        BigDecimal sellerChange = calculatePercentageChange(currentSellers,previousSellers);
+        AdminDashboardStatsDto.StatDto activeListingStats =
+                buildStats(
+                        currentActiveListings,
+                        previousActiveListings
+                );
 
-        //stats
-        AdminDashboardStatsDto.StatDto sellersStats = AdminDashboardStatsDto.StatDto.builder()
-                .increase( currentSellers-previousSellers)
-                .previousTotal(previousSellers)
-                .total(currentSellers)
-                .percentageChange(sellerChange)
-                .build();
+        // -----------------------------------------------------
+        // Orders
+        // -----------------------------------------------------
 
-        AdminDashboardStatsDto adminDashboardStatsDto  = AdminDashboardStatsDto.builder()
-                .Sales(salesStats)
-                .orders(ordersStats)
-                .users(usersStats)
-                .sellers(sellersStats)
-                .listings(listingActiveStats)
-                .brands(brandStats)
-                .categories(categoryStats)
-                .products(listingStats)
-                .build();
+        long currentOrders = safeCount(
+                listingOrderService.totalOrders(current)
+        );
+
+        long previousOrders = safeCount(
+                listingOrderService.totalOrders(previous)
+        );
+
+        AdminDashboardStatsDto.StatDto ordersStats =
+                buildStats(currentOrders, previousOrders);
+
+        // -----------------------------------------------------
+        // Sales
+        // -----------------------------------------------------
+
+        BigDecimal currentSales = safeAmount(
+                listingOrderService.totalSales(
+                        current,
+                        OrderStatus.PAID
+                )
+        );
+
+        BigDecimal previousSales = safeAmount(
+                listingOrderService.totalSales(
+                        previous,
+                        OrderStatus.PAID
+                )
+        );
+
+        AdminDashboardStatsDto.StatDto salesStats =
+                buildMonetaryStats(currentSales, previousSales);
+
+        // -----------------------------------------------------
+        // Categories and brands
+        // -----------------------------------------------------
+
+        AdminDashboardStatsDto.StatDto categoryStats =
+                buildStaticStats(
+                        safeCount(categoryService.totalCategories())
+                );
+
+        AdminDashboardStatsDto.StatDto brandStats =
+                buildStaticStats(
+                        safeCount(brandService.totalBrand())
+                );
+
+        // -----------------------------------------------------
+        // Recent registered users
+        // -----------------------------------------------------
+
+        List<AdminDashboardDto.RecentUserDto> recentUsers =
+                appUserDetailsService
+                        .getNewUsersCreated(previous, current)
+                        .stream()
+                        .map(user ->
+                                AdminDashboardDto.RecentUserDto
+                                        .builder()
+                                        .role(user.getRoles())
+                                        .id(user.getUserId())
+                                        .name(
+                                                user.getFirstName()
+                                                        + " "
+                                                        + user.getLastName()
+                                        )
+                                        .username(user.getEmail())
+                                        .build()
+                        )
+                        .toList();
+
+        // -----------------------------------------------------
+        // Recent listings
+        // -----------------------------------------------------
+
+        List<AdminDashboardDto.RecentListingDto> recentListings =
+                listingTransactionService
+                        .getNewListings(previous, current)
+                        .stream()
+                        .map(this::mapRecentListing)
+                        .toList();
+
+        // -----------------------------------------------------
+        // Dashboard statistics
+        // -----------------------------------------------------
+
+        AdminDashboardStatsDto stats =
+                AdminDashboardStatsDto.builder()
+                        .Sales(salesStats)
+                        .orders(ordersStats)
+                        .users(usersStats)
+                        .sellers(sellersStats)
+                        .listings(activeListingStats)
+                        .brands(brandStats)
+                        .categories(categoryStats)
+                        .products(listingStats)
+                        .build();
 
         return AdminDashboardDto.builder()
-                .recentUsers(newUSers)
-                .stats(adminDashboardStatsDto)
-                .recentListings(newListings)
+                .recentUsers(recentUsers)
+                .recentListings(recentListings)
+                .stats(stats)
                 .build();
     }
 
+    // =========================================================
+    // Recent listing mapper
+    // =========================================================
 
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public List<SellingActivityResponse> recentSellingActivities(Jwt jwt){
-        List<SellingActivityResponse> dto = new ArrayList<>();
+    private AdminDashboardDto.RecentListingDto mapRecentListing(
+            ListingTransaction listing
+    ) {
+        InventoryItemPrice price =
+                inventoryItemPriceService.getPrices(
+                        listing.getInventory().getId()
+                );
 
-        //recent sale
-        ListingOrderItem orderItem = getLastestSaleActivity(jwt);
+        return AdminDashboardDto.RecentListingDto.builder()
 
-        if(orderItem!=null){
-            SellingActivityResponse sales= SellingActivityResponse.builder()
-                    .id(orderItem.getId())
-                    .name(orderItem.getInventoryItem().getProductCatalog().getName())
-                    .status(orderItem.getInventoryItem().getStatus().name())
-                    .type("sold")
-                    .path("/account/orders")
-                    .build();
-            dto.add(sales);
+                .price(
+                        price != null
+                                ? safeAmount(price.getSellerNewPrice())
+                                : BigDecimal.ZERO
+                )
+
+                .id(listing.getId())
+
+                .status(listing.getListingStatus())
+
+                .product(
+                        listing.getInventory()
+                                .getProductCatalog()
+                                .getName()
+                )
+
+                .seller(
+                        listing.getInventory()
+                                .getSeller()
+                                .getFullLegalName()
+                )
+
+                .build();
+    }
+
+    // =========================================================
+    // Recent selling activities
+    // =========================================================
+
+    @Transactional(readOnly = true)
+    public List<SellingActivityResponse> recentSellingActivities(
+            Jwt jwt
+    ) {
+        List<SellingActivityResponse> activities =
+                new ArrayList<>();
+
+        if (jwt == null) {
+            return activities;
         }
-        //recent shipment
-        SellerShipment recentShipment = shipmentService.recentShipment(jwt);
-        if(recentShipment!=null){
-            SellingActivityResponse shipment= SellingActivityResponse.builder()
-                    .id(recentShipment.getId())
-                    .name(recentShipment.getListingOrderItem().getInventoryItem().getProductCatalog().getName())
-                    .status(recentShipment.getShipmentStatus().name())
-                    .type("shipment")
-                    .path("/account/shipments")
-                    .build();
-            dto.add(shipment);
+
+        SellerProfile sellerProfile = getSellerProfile(jwt);
+
+        if (sellerProfile == null) {
+            return activities;
         }
 
-        //recent listing
-        ListingTransaction recentListing= listingTransactionService.recentListing(jwt);
-        if(recentListing !=null){
-            SellingActivityResponse recentItem= SellingActivityResponse.builder()
-                    .id(recentListing.getId())
-                    .name(recentListing.getInventory().getProductCatalog().getName())
-                    .status(recentListing.getListingStatus().name())
-                    .type("active")
-                    .path("/account/listings/me")
-                    .build();
-            dto.add(recentItem);
-        }
-        return dto;
+        // -----------------------------------------------------
+        // Recent sale
+        // -----------------------------------------------------
 
+        ListingOrderItem orderItem =
+                listingOrderService.getRecentSaleBySeller(
+                        sellerProfile.getId()
+                );
+
+        if (orderItem != null) {
+
+            activities.add(
+                    SellingActivityResponse.builder()
+
+                            .id(orderItem.getId())
+
+                            .name(
+                                    orderItem.getInventoryItem()
+                                            .getProductCatalog()
+                                            .getName()
+                            )
+
+                            .status(
+                                    orderItem.getInventoryItem()
+                                            .getStatus()
+                                            .name()
+                            )
+
+                            .type("sold")
+
+                            .path("/account/orders")
+
+                            .build()
+            );
+        }
+
+        // -----------------------------------------------------
+        // Recent shipment
+        // -----------------------------------------------------
+
+        SellerShipment recentShipment =
+                shipmentService.recentShipment(jwt);
+
+        if (recentShipment != null) {
+
+            activities.add(
+                    SellingActivityResponse.builder()
+
+                            .id(recentShipment.getId())
+
+                            .name(
+                                    recentShipment
+                                            .getListingOrderItem()
+                                            .getInventoryItem()
+                                            .getProductCatalog()
+                                            .getName()
+                            )
+
+                            .status(
+                                    recentShipment
+                                            .getShipmentStatus()
+                                            .name()
+                            )
+
+                            .type("shipment")
+
+                            .path("/account/shipments")
+
+                            .build()
+            );
+        }
+
+        // -----------------------------------------------------
+        // Recent listing
+        // -----------------------------------------------------
+
+        ListingTransaction recentListing =
+                listingTransactionService.recentListing(jwt);
+
+        if (recentListing != null) {
+
+            activities.add(
+                    SellingActivityResponse.builder()
+
+                            .id(recentListing.getId())
+
+                            .name(
+                                    recentListing.getInventory()
+                                            .getProductCatalog()
+                                            .getName()
+                            )
+
+                            .status(
+                                    recentListing
+                                            .getListingStatus()
+                                            .name()
+                            )
+
+                            .type("active")
+
+                            .path("/account/listings/me")
+
+                            .build()
+            );
+        }
+
+        return activities;
     }
 }

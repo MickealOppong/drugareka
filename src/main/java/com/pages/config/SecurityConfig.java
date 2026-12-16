@@ -105,7 +105,7 @@ public class SecurityConfig {
                                 "/api/store","/api/store/**","/api/webhooks","/api/webhooks/**","/location/detect","/api/seller/shipment","/api/seller/shipment/**"
                                 ,"/api/payment/payu","/api/payment/payu/**",  "/sitemap.xml",
                                 "/robots.txt", "/google*.html","/api/listings/availability","/api/listings/availability/**","/api/enquiry","/api/enquiry/**", "/api/auth/google",
-                                "/api/auth/google/register",    "/api/auth/google/link-and-login").permitAll()
+                                "/api/auth/google/register",    "/api/auth/google/link-and-login", "/api/tracking/event").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(rs->rs.jwt(Customizer.withDefaults())
                         .bearerTokenResolver(customBearerTokenResolver()))

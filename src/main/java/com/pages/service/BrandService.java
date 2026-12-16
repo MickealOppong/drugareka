@@ -230,4 +230,5 @@ public class BrandService {
         }
         return accumulatedTotal;
     }
+
 }
