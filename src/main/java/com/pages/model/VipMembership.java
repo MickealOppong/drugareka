@@ -1,6 +1,7 @@
 package com.pages.model;
 
 import com.pages.enums.VipStatus;
+import com.pages.util.LogEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -11,7 +12,7 @@ import lombok.Setter;
 @Getter
 @Setter
 @NoArgsConstructor
-public class VipMembership {
+public class VipMembership extends LogEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -2,6 +2,7 @@ package com.pages.model;
 
 import com.pages.enums.TrackingEvent;
 
+import com.pages.util.LogEntity;
 import jakarta.persistence.*;
 
 import lombok.*;
@@ -32,7 +33,7 @@ import java.time.LocalDate;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class TrackingStatistic {
+public class TrackingStatistic extends LogEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
