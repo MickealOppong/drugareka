@@ -1,7 +1,21 @@
 package com.pages.enums;
 
 public enum NotificationType {
-    LIKE,
-    MESSAGE,
-    ACCEPTED
+    PAYMENT_SUCCESSFUL,
+
+    ORDER_RECEIVED,
+    ORDER_SHIPPED,
+    ORDER_STATUS_CHANGED,
+
+    REFUND_PROCESSED,
+
+    OFFER_RECEIVED,
+    OFFER_ACCEPTED,
+    OFFER_REJECTED,
+
+    NEW_MESSAGE,
+
+    STRIPE_ONBOARDING_REQUIRED,
+
+    SYSTEM
 }

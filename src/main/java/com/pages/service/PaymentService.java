@@ -4,6 +4,7 @@ package com.pages.service;
 import com.pages.dto.EmailProductItemDto;
 import com.pages.dto.ResponseDto;
 import com.pages.enums.*;
+import com.pages.event.NotificationPushEvent;
 import com.pages.exception.EntityNotFoundException;
 import com.pages.exception.InvalidOperationException;
 import com.pages.exception.InventoryConflictException;
@@ -19,6 +20,7 @@ import com.stripe.param.RefundListParams;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
@@ -52,7 +54,8 @@ public class PaymentService{
     private final MessageSource messageSource;
     private final ServiceChargeService serviceChargeService;
     private final OrderDisputeRepo orderDisputeRepo;
-
+    private final ApplicationEventPublisher eventPublisher;
+    private final NotificationRepo notificationRepository;
 
     private String getMessage(String code) {
         return messageSource.getMessage(
@@ -368,7 +371,7 @@ public class PaymentService{
     }
 
 
-    private void sendNotifications(ListingOrder listingOrder){
+    private void sendNotifications(ListingOrder listingOrder) {
         String buyerName = listingOrder.getBuyerNameSnapshot();
         String buyerEmail = listingOrder.getBuyer().getUsername();
 
@@ -388,6 +391,7 @@ public class PaymentService{
                                 .build())
                         .toList();
 
+        // Existing buyer confirmation email.
         emailNotificationService.sendBulkOrderConfirmationToBuyer(
                 buyerEmail,
                 buyerName,
@@ -396,7 +400,7 @@ public class PaymentService{
                 listingOrder.getOrderTotal()
         );
 
-        // 13. Group order items by seller
+        // Group order items by seller.
         Map<SellerProfile, List<ListingOrderItem>> itemsGroupedBySeller =
                 listingOrderItemRepo.findByListingOrderId(listingOrder.getId())
                         .stream()
@@ -404,7 +408,7 @@ public class PaymentService{
                                 ListingOrderItem::getSeller
                         ));
 
-        // 14. Send seller notifications and shipment tokens
+        // Send seller emails and create seller push notifications.
         itemsGroupedBySeller.forEach((seller, items) -> {
 
             List<EmailProductItemDto> sellerEmailItems =
@@ -434,7 +438,36 @@ public class PaymentService{
                     listingOrder
             );
 
-            if(listingOrder.getShippingMethod().equalsIgnoreCase("personal_pickup")){
+            // Create and save seller notification.
+            String targetUrl =
+                    "/seller/shipment/create?token=" + token.getToken();
+
+            Notification notification = Notification.builder()
+                    .userId(seller.getUser().getId())
+                    .type(NotificationType.ORDER_RECEIVED)
+                    .referenceId(String.valueOf(listingOrder.getId()))
+                    .targetUrl(targetUrl)
+                    .titleKey("push.order.received.title")
+                    .messageKey("push.order.received.message")
+                    .build();
+
+            notificationRepository.save(notification);
+
+            // Publish push event after saving the notification.
+            eventPublisher.publishEvent(
+                    new NotificationPushEvent(
+                            seller.getUser().getId(),
+                            NotificationType.ORDER_RECEIVED,
+                            "push.order.received.title",
+                            "push.order.received.message",
+                            targetUrl
+                    )
+            );
+
+            // Preserve existing seller email behaviour.
+            if (listingOrder.getShippingMethod()
+                    .equalsIgnoreCase("personal_pickup")) {
+
                 emailNotificationService.sendBulkOrderActionToSellerForPersonalCollection(
                         sellerEmail,
                         sellerName,
@@ -442,7 +475,9 @@ public class PaymentService{
                         sellerEmailItems,
                         token.getToken()
                 );
-            }else {
+
+            } else {
+
                 emailNotificationService.sendBulkOrderActionToSeller(
                         sellerEmail,
                         sellerName,
@@ -451,9 +486,7 @@ public class PaymentService{
                         token.getToken()
                 );
             }
-
         });
-
     }
 
     @Transactional

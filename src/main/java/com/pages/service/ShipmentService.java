@@ -1,12 +1,11 @@
 package com.pages.service;
 
 import com.pages.dto.*;
-import com.pages.enums.OrderItemStatus;
-import com.pages.enums.ShipmentConfirmationStatus;
-import com.pages.enums.ShipmentStatus;
-import com.pages.enums.ShippingCostPayer;
+import com.pages.enums.*;
+import com.pages.event.NotificationPushEvent;
 import com.pages.exception.InvalidOperationException;
 import com.pages.model.*;
+import com.pages.repository.NotificationRepo;
 import com.pages.repository.ReturnShipmentRepo;
 import com.pages.repository.SellerShipmentRepo;
 import com.pages.repository.SellerShipmentTokenRepo;
@@ -14,6 +13,7 @@ import com.pages.specs.SellerShipmentSpecs;
 import com.pages.util.UtilService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.domain.Page;
@@ -51,7 +51,8 @@ public class ShipmentService {
     private final PackageConfigurationService packageConfigurationService;
     private final SellerShipmentTokenRepo sellerShipmentTokenRepo;
     private final OrderReturnService orderReturnService;
-
+    private final NotificationRepo notificationRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SellerShipment findOrCreateShipment(ListingOrderItem listingOrderItem) {
         return sellerShipmentRepo.findByListingOrderItemId(listingOrderItem.getId())
@@ -294,8 +295,70 @@ public class ShipmentService {
         );
     }
 
+    private void createShipmentStatusNotification(
+            AppUser buyer,
+            ListingOrder listingOrder,
+            ListingOrderItem listingOrderItem,
+            SellerShipment shipment,
+            String token
+    ) {
+        String titleKey;
+        String messageKey;
+
+        switch (shipment.getShipmentStatus()) {
+            case SHIPPED -> {
+                titleKey = "push.order.shipped.title";
+                messageKey = "push.order.shipped.message";
+            }
+            case DELIVERED -> {
+                titleKey = "push.order.delivered.title";
+                messageKey = "push.order.delivered.message";
+            }
+            case RETURNED -> {
+                titleKey = "push.order.returned.title";
+                messageKey = "push.order.returned.message";
+            }
+            case REJECTED -> {
+                titleKey = "push.order.rejected.title";
+                messageKey = "push.order.rejected.message";
+            }
+            case CANCELLED -> {
+                titleKey = "push.order.cancelled.title";
+                messageKey = "push.order.cancelled.message";
+            }
+            default -> {
+                return;
+            }
+        }
+
+        String targetUrl = shipment.getShipmentStatus() == ShipmentStatus.DELIVERED
+                ? "/delivery/confirm-receipt?token=" + token
+                : "/account/orders/" + listingOrder.getId() + "/details";
+
+        Notification notification = Notification.builder()
+                .userId(buyer.getId())
+                .type(NotificationType.ORDER_STATUS_CHANGED)
+                .referenceId(String.valueOf(listingOrderItem.getId()))
+                .targetUrl(targetUrl)
+                .titleKey(titleKey)
+                .messageKey(messageKey)
+                .build();
+
+        notificationRepository.save(notification);
+
+        eventPublisher.publishEvent(
+                new NotificationPushEvent(
+                        buyer.getId(),
+                        NotificationType.ORDER_STATUS_CHANGED,
+                        titleKey,
+                        messageKey,
+                        targetUrl
+                )
+        );
+    }
     @Transactional
     public void updateShippingStatus(Jwt jwt, ShipmentRequest request) {
+
         if (jwt == null) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -316,7 +379,6 @@ public class ShipmentService {
             );
         }
 
-        // Only the seller who owns this shipment or an admin may update it.
         boolean isSeller = appUser.getId().equals(
                 shipment.getSeller().getUser().getId()
         );
@@ -339,6 +401,7 @@ public class ShipmentService {
             );
         }
 
+        // Prevent further updates to terminal shipment statuses.
         if (shipment.getShipmentStatus() == ShipmentStatus.CANCELLED) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -348,7 +411,7 @@ public class ShipmentService {
 
         if (shipment.getShipmentStatus() == ShipmentStatus.DELIVERED
                 || shipment.getShipmentStatus() == ShipmentStatus.RETURNED
-        || shipment.getShipmentStatus() == ShipmentStatus.REJECTED) {
+                || shipment.getShipmentStatus() == ShipmentStatus.REJECTED) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     getMessage("api_errors.shipment.already_delivered")
@@ -370,6 +433,7 @@ public class ShipmentService {
         boolean isDelivered = "DELIVERED".equalsIgnoreCase(status);
         boolean isReturned = "RETURNED".equalsIgnoreCase(status);
         boolean isRejected = "REJECTED".equalsIgnoreCase(status);
+        boolean isCancelled = "CANCELLED".equalsIgnoreCase(status);
 
         if ((isShipped || isDelivered) && requestedActionDate == null) {
             throw new ResponseStatusException(
@@ -378,7 +442,9 @@ public class ShipmentService {
             );
         }
 
-        if (!isPersonalPickup && request.getTrackingNumber() == null) {
+        if (!isPersonalPickup
+                && !isCancelled
+                && request.getTrackingNumber() == null) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     getMessage("api_errors.shipment.validation.missing_tracking")
@@ -429,19 +495,26 @@ public class ShipmentService {
             );
         }
 
-        if(isRejected){
+        if (isRejected) {
             shipment.setShipmentStatus(getShippingStatus(status));
             shipment.setComment(request.getComment());
             shipment.setDeliveredAt(requestedActionDate);
 
             SellerShipment sellerShipment = sellerShipmentRepo.save(shipment);
 
-            ListingOrderItem listingOrderItem= sellerShipment.getListingOrderItem();
-
+            ListingOrderItem listingOrderItem = sellerShipment.getListingOrderItem();
             ListingOrder listingOrder = listingOrderItem.getListingOrder();
 
             AppUser buyer = appUserDetailsService.getAppUserId(
                     listingOrder.getBuyer().getId()
+            );
+
+            createShipmentStatusNotification(
+                    buyer,
+                    listingOrder,
+                    listingOrderItem,
+                    sellerShipment,
+                    null
             );
 
             String buyerName = buyer.getFirstName() + " " + buyer.getLastName();
@@ -454,12 +527,18 @@ public class ShipmentService {
                     buyer.getUsername(),
                     buyerName,
                     listingOrder.getOrderNumber(),
-                    product);
+                    product
+            );
+
             return;
         }
+
         shipment.setShipmentStatus(getShippingStatus(status));
         shipment.setComment(request.getComment());
-        shipment.setTrackingNumber(request.getTrackingNumber());
+
+        if (!isCancelled) {
+            shipment.setTrackingNumber(request.getTrackingNumber());
+        }
 
         SellerShipment sellerShipment = sellerShipmentRepo.save(shipment);
 
@@ -483,6 +562,14 @@ public class ShipmentService {
 
         AppUser buyer = appUserDetailsService.getAppUserId(
                 listingOrder.getBuyer().getId()
+        );
+
+        createShipmentStatusNotification(
+                buyer,
+                listingOrder,
+                listingOrderItem,
+                sellerShipment,
+                token
         );
 
         String buyerName = buyer.getFirstName() + " " + buyer.getLastName();
@@ -527,12 +614,14 @@ public class ShipmentService {
                         getMessage("api_errors.shipment.not_found")
                 ));
 
-        if(shipment.getShipmentStatus()==ShipmentStatus.DELIVERED || shipment.getShipmentStatus()==ShipmentStatus.RETURNED){
+        if (shipment.getShipmentStatus() == ShipmentStatus.DELIVERED
+                || shipment.getShipmentStatus() == ShipmentStatus.RETURNED) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     getMessage("api_errors.shipment.already_delivered")
             );
         }
+
         String status = request.getStatus();
 
         boolean isShipped = "SHIPPED".equalsIgnoreCase(status);
@@ -600,10 +689,8 @@ public class ShipmentService {
 
         ReturnShipment updatedShipment = returnShipmentRepo.saveAndFlush(shipment);
 
-        // Notify recipient only when DELIVERED or RETURNED.
-        if (requiresConfirmation) {
-            sendNotification(updatedShipment, token);
-        }
+        // Notify recipient about every return-shipment status update.
+        sendNotification(updatedShipment, token);
 
         return ResponseDto.<Boolean>builder()
                 .data(true)

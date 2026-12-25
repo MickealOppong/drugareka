@@ -1,10 +1,7 @@
 package com.pages.util;
 
-import com.pages.dto.ResponseDto;
 import com.pages.exception.*;
 import com.stripe.exception.CardException;
-import com.stripe.exception.StripeException;
-import com.stripe.exception.oauth.InvalidRequestException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -277,5 +274,46 @@ public class GlobalExceptionHandler {
                 "message", ex.getMessage() != null ? ex.getMessage() : "Payment gateway processing anomaly detected"
         );
         return new ResponseEntity<>(body, HttpStatus.valueOf(ex.getStatusCode()));
+    }
+    @ExceptionHandler(NotificationNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleNotificationNotFound(
+            NotificationNotFoundException ex) {
+
+        Map<String, Object> body = new LinkedHashMap<>();
+
+        String errorMsg = messageSource.getMessage(
+                "api.notification.not_found",
+                null,
+                "Notification not found.",
+                LocaleContextHolder.getLocale()
+        );
+
+        body.put("timestamp", Instant.now().toString());
+        body.put("status", HttpStatus.NOT_FOUND.value());
+        body.put("error", errorMsg);
+        body.put("message", errorMsg);
+
+        return new ResponseEntity<>(body, HttpStatus.NOT_FOUND);
+    }
+
+    @ExceptionHandler(DeviceTokenNotFoundException.class)
+    public ResponseEntity<Map<String, Object>> handleDeviceTokenNotFound(
+            DeviceTokenNotFoundException ex) {
+
+        Map<String, Object> body = new LinkedHashMap<>();
+
+        String errorMsg = messageSource.getMessage(
+                "api.notification.device.not_found",
+                null,
+                "Device token not found.",
+                LocaleContextHolder.getLocale()
+        );
+
+        body.put("timestamp", Instant.now().toString());
+        body.put("status", HttpStatus.NOT_FOUND.value());
+        body.put("error", errorMsg);
+        body.put("message", errorMsg);
+
+        return new ResponseEntity<>(body, HttpStatus.NOT_FOUND);
     }
 }

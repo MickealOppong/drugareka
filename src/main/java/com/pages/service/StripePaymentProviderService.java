@@ -1,35 +1,24 @@
 package com.pages.service;
 
-import com.pages.dto.*;
-import com.pages.enums.PaymentStatus;
-import com.pages.interfaces.PaymentProvider;
-import com.pages.model.*;
-import com.pages.repository.PaymentRepo;
+import com.pages.model.ListingOrder;
+import com.pages.model.ListingOrderItem;
+import com.pages.model.OrderDispute;
+import com.pages.model.SellerProfile;
 import com.stripe.StripeClient;
 import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.StripeException;
-import com.stripe.model.PaymentIntent;
-import com.stripe.model.Transfer;
-import com.stripe.model.checkout.*;
+import com.stripe.model.checkout.Session;
 import com.stripe.net.RequestOptions;
-import com.stripe.param.PaymentIntentCreateParams;
-import com.stripe.param.TransferCreateParams;
 import com.stripe.param.checkout.SessionCreateParams;
-import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
-
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -49,6 +38,8 @@ public class StripePaymentProviderService {
     private String domain_url;
 
 
+    @Value("${stripe.cancel-url}")
+    private String cancelUrl;
 
 
 
@@ -132,6 +123,7 @@ public class StripePaymentProviderService {
                             )
                             .setSuccessUrl(successUrl
                                     + "/success?session_id={CHECKOUT_SESSION_ID}")
+                    .setCancelUrl(cancelUrl)
                             .setCustomText(customText)
                             .setLocale(stripeLocale)
                             .setExpiresAt(
@@ -203,7 +195,7 @@ public class StripePaymentProviderService {
                     .setIdempotencyKey(idempotencyKey)
                     .build();
 
-          return  Session.create(params.build());
+          return  Session.create(params.build(),requestOptions);
         } catch (InvalidRequestException e) {
             log.error("Stripe API Invalid Request: Code={}, Param={}", e.getCode(), e.getParam(), e);
 
