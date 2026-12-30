@@ -1,6 +1,5 @@
 package com.pages.model;
 
-import com.pages.enums.DeliveryOption;
 import com.pages.enums.ItemSize;
 import com.pages.enums.ShipmentStatus;
 import com.pages.util.LogEntity;
@@ -33,7 +32,7 @@ public class SellerShipment extends LogEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "shipment_status", nullable = false,length = 200)
-  private ShipmentStatus shipmentStatus;
+    private ShipmentStatus shipmentStatus;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "shipment_token_id")
@@ -58,6 +57,22 @@ public class SellerShipment extends LogEntity {
 
     @Column(name = "shipping_method", nullable = false)
     private String shippingMethod;
+
+
+    @Column(name = "collection_code_hash", length = 100)
+    private String collectionCodeHash;
+
+    @Column(name = "collection_code_expires_at")
+    private Instant collectionCodeExpiresAt;
+
+    @Column(name = "collection_code_attempts", nullable = false)
+    private int collectionCodeAttempts = 0;
+
+    @Column(name = "collection_confirmed_at")
+    private Instant collectionConfirmedAt;
+
+    @Column(name = "collection_code_used", nullable = false)
+    private boolean collectionCodeUsed = false;
 
     private String trackingNumber;
     private String carrierShipmentId;

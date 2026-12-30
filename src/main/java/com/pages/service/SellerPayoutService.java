@@ -1,11 +1,12 @@
 package com.pages.service;
 
-import aj.org.objectweb.asm.TypeReference;
-import com.nimbusds.jose.shaded.gson.JsonParseException;
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
+import com.pages.dto.AuditEventCommand;
 import com.pages.dto.ListPagePayout;
-import com.pages.dto.ListPageShipment;
 import com.pages.dto.ResponseDto;
 import com.pages.dto.SellerPayoutResponse;
+import com.pages.enums.AuditSource;
 import com.pages.enums.PayoutStatus;
 import com.pages.enums.ShipmentStatus;
 import com.pages.model.*;
@@ -14,7 +15,6 @@ import com.pages.repository.SellerProfileRepo;
 import com.pages.repository.SellerShipmentRepo;
 import com.pages.specs.PayoutSpecs;
 import com.stripe.exception.EventDataObjectDeserializationException;
-import com.stripe.exception.StripeException;
 import com.stripe.model.Event;
 import com.stripe.model.Transfer;
 import lombok.RequiredArgsConstructor;
@@ -28,19 +28,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Objects;
-
-import static org.antlr.v4.runtime.tree.xpath.XPath.findAll;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -51,6 +47,7 @@ public class SellerPayoutService {
     private final AppUserDetailsService appUserDetailsService;
     private final SellerProfileRepo sellerProfileRepo;
     private final SellerShipmentRepo sellerShipmentRepo;
+    private final BusinessAuditService businessAuditService;
 
 
 
@@ -251,23 +248,56 @@ public class SellerPayoutService {
     }
 
 
+
+
     @Transactional
-    public ResponseDto<Object> updateStatus(Jwt jwt,Long payoutId,String status){
-        if(jwt==null){
+    public ResponseDto<Object> updateStatus(Jwt jwt, Long payoutId, String status) {
+        if (jwt == null) {
             return ResponseDto.<Object>builder()
                     .httpStatus(HttpStatus.FORBIDDEN.value())
                     .message("Not authorised")
                     .build();
         }
-        SellerPayout payout= sellerPayoutRepo.findById(payoutId).orElse(null);
 
+        SellerPayout payout = sellerPayoutRepo.findById(payoutId).orElse(null);
 
-        if(payout!=null){
+        if (payout != null) {
+            PayoutStatus previousStatus = payout.getStatus();
+            PayoutStatus newStatus = getStatusFromString(status);
 
-
-            payout.setStatus(getStatusFromString(status));
-
+            payout.setStatus(newStatus);
             sellerPayoutRepo.save(payout);
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("payoutId", payout.getId());
+            metadata.put("sellerId", payout.getSeller() != null
+                    ? payout.getSeller().getId()
+                    : null);
+            metadata.put("listingOrderItemId",
+                    payout.getListingOrderItem() != null
+                            ? payout.getListingOrderItem().getId()
+                            : null);
+
+            AuditActor adminActor = new AuditActor(
+                    jwt.getSubject(),
+                    "ADMIN"
+            );
+
+            AuditEventCommand auditCommand = new AuditEventCommand(
+                    "SELLER_PAYOUT",
+                    payout.getId().toString(),
+                    "SELLER_PAYOUT_STATUS_UPDATED",
+                    previousStatus != null ? previousStatus.name() : null,
+                    newStatus != null ? newStatus.name() : null,
+                    AuditSource.ADMIN,
+                    "Administrator updated seller payout status",
+                    metadata,
+                    payout.getId().toString(),
+                    null,
+                    null
+            );
+
+            businessAuditService.record(auditCommand, adminActor);
 
             return ResponseDto.<Object>builder()
                     .httpStatus(HttpStatus.OK.value())
@@ -275,15 +305,21 @@ public class SellerPayoutService {
                     .message("Payment completed")
                     .build();
         }
+
         return ResponseDto.<Object>builder()
                 .httpStatus(HttpStatus.BAD_REQUEST.value())
                 .data(false)
                 .message("Record does not exist")
                 .build();
     }
-    @Transactional
-    public void updateStatus(OrderDispute orderDispute) {
 
+
+    @Transactional
+    public void updateStatus(
+            OrderDispute orderDispute,
+            AuditSource auditSource,
+            AuditActor auditActor
+    ) {
         if (orderDispute == null
                 || orderDispute.getListingOrderItem() == null) {
             return;
@@ -297,10 +333,39 @@ public class SellerPayoutService {
                         PayoutStatus.CHARGE_BACK
                 )
                 .ifPresent(payout -> {
+                    PayoutStatus previousStatus = payout.getStatus();
+
                     payout.setStatus(PayoutStatus.PAID);
                     sellerPayoutRepo.save(payout);
+
+                    Map<String, Object> metadata = new HashMap<>();
+                    metadata.put("payoutId", payout.getId());
+                    metadata.put("orderNumber", orderDispute.getOrderNumber());
+                    metadata.put("orderDisputeId", orderDispute.getId());
+                    metadata.put("orderItemId", orderItemId);
+
+                    AuditEventCommand auditCommand = new AuditEventCommand(
+                            "SELLER_PAYOUT",
+                            payout.getId().toString(),
+                            "SELLER_PAYOUT_CHARGEBACK_RELEASED",
+                            previousStatus != null ? previousStatus.name() : null,
+                            PayoutStatus.PAID.name(),
+                            auditSource,
+                            "Seller payout released after dispute resolution",
+                            metadata,
+                            orderDispute.getOrderNumber(),
+                            null,
+                            null
+                    );
+
+                    if (auditActor == null) {
+                        businessAuditService.record(auditCommand);
+                    } else {
+                        businessAuditService.record(auditCommand, auditActor);
+                    }
                 });
     }
+
 
     public PayoutStatus getStatusFromString(String status){
         return switch (status.toLowerCase()){

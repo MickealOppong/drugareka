@@ -38,8 +38,6 @@ public class StripePaymentProviderService {
     private String domain_url;
 
 
-    @Value("${stripe.cancel-url}")
-    private String cancelUrl;
 
 
 
@@ -123,7 +121,6 @@ public class StripePaymentProviderService {
                             )
                             .setSuccessUrl(successUrl
                                     + "/success?session_id={CHECKOUT_SESSION_ID}")
-                    .setCancelUrl(cancelUrl)
                             .setCustomText(customText)
                             .setLocale(stripeLocale)
                             .setExpiresAt(
@@ -195,7 +192,7 @@ public class StripePaymentProviderService {
                     .setIdempotencyKey(idempotencyKey)
                     .build();
 
-          return  Session.create(params.build(),requestOptions);
+          return  Session.create(params.build());
         } catch (InvalidRequestException e) {
             log.error("Stripe API Invalid Request: Code={}, Param={}", e.getCode(), e.getParam(), e);
 

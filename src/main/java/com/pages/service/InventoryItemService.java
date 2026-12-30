@@ -4,7 +4,6 @@ import com.pages.dto.InventoryItemRequest;
 import com.pages.dto.InventoryItemResponse;
 import com.pages.enums.InventoryStatus;
 import com.pages.enums.ItemSize;
-import com.pages.enums.ShippingCostPayer;
 import com.pages.enums.ShippingMethod;
 import com.pages.model.InventoryItem;
 import com.pages.model.ProductCondition;
@@ -77,19 +76,6 @@ private final AppUserDetailsService appUserDetailsService;
 
     }
 
-    public ShippingCostPayer getShippingCostPayer(String payer){
-
-        return switch (payer.toLowerCase()) {
-            case "buyer" -> ShippingCostPayer.BUYER;
-            case "seller" -> ShippingCostPayer.SELLER;
-            default -> throw new IllegalArgumentException(
-                    "Unsupported shipping payer: " + payer
-            );
-        };
-
-    }
-
-
     public InventoryItem addNewInventory(InventoryItemRequest dto){
         /*
                 CONDITION
@@ -117,7 +103,6 @@ private final AppUserDetailsService appUserDetailsService;
                     .itemNumber(dto.getItemNumber())
                     .itemSize(getItemDimension(dto.getItemSize()))
                     .productCondition(savedCondition)
-                    .shippingCostPayer(getShippingCostPayer(dto.getShippingCostPayer()))
                     .build();
             appUserDetailsService.addSellerRole(dto.getSeller().getUser());
           return inventoryItemRepo.save(newInventory);
@@ -161,7 +146,7 @@ private final AppUserDetailsService appUserDetailsService;
        }
     }
 
-    public void save(InventoryItem inventoryItem) {
-        inventoryItemRepo.save(inventoryItem);
+    public InventoryItem save(InventoryItem inventoryItem) {
+        return inventoryItemRepo.save(inventoryItem);
     }
 }

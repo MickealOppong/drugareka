@@ -1,31 +1,27 @@
 package com.pages.service;
+
 import com.pages.dto.*;
 import com.pages.exception.EntityNotFoundException;
-import com.pages.model.Brand;
-import com.pages.model.ListingTransaction;
-import com.pages.specs.CategorySpecs;
-import com.pages.util.Media;
-import com.pages.util.UtilService;
 import com.pages.exception.InvalidOperationException;
 import com.pages.model.Category;
 import com.pages.repository.CategoryRepo;
+import com.pages.specs.CategorySpecs;
+import com.pages.util.UtilService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
-
-import static com.pages.util.UtilService.formatNameToSlug;
 
 @Slf4j
 
@@ -350,8 +346,8 @@ public class CategoryService {
         }
     }
 
-    public List<CategoryResponse> top6Categories(){
-      return  categoryRepo.findTop6ByParentIsNullAndIsActiveIsTrueOrderBySortOrder()
+    public List<CategoryResponse> top10Categories(){
+      return  categoryRepo.findTop10ByParentIsNullAndIsActiveIsTrueOrderBySortOrder()
               .stream().map(category -> {
 
                   //CATEGORY IMAGE //COULD BE NULL

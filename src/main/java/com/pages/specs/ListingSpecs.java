@@ -3,12 +3,15 @@ package com.pages.specs;
 
 import com.pages.enums.InventoryStatus;
 import com.pages.enums.ListingStatus;
+import com.pages.enums.SellerStatus;
 import com.pages.model.*;
-import jakarta.persistence.criteria.*;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.jpa.domain.Specification;
 
-import java.math.BigDecimal;
 import java.util.Locale;
 
 @Slf4j
@@ -74,6 +77,23 @@ public class ListingSpecs {
             return cb.equal(
                     inventoryJoin.get("seller").get("id"),
                     sellerId
+            );
+        };
+    }
+
+    public static Specification<ListingTransaction> isSellerActive() {
+
+        return (root, query, cb) -> {
+
+            Join<ListingTransaction, InventoryItem> inventoryJoin =
+                    root.join("inventory", JoinType.INNER);
+
+            Join<InventoryItem, SellerProfile> sellerJoin =
+                    inventoryJoin.join("seller", JoinType.INNER);
+
+            return cb.equal(
+                    sellerJoin.get("status"),
+                    SellerStatus.ACTIVE
             );
         };
     }

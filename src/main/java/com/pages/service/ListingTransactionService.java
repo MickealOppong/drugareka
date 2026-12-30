@@ -1,5 +1,7 @@
 package com.pages.service;
 
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
 import com.pages.dto.*;
 import com.pages.enums.*;
 import com.pages.exception.InvalidOperationException;
@@ -7,7 +9,6 @@ import com.pages.exception.PhotoNotFoundException;
 import com.pages.model.*;
 import com.pages.repository.ListingOfferRepo;
 import com.pages.repository.ListingTransactionRepo;
-import com.pages.repository.VipMembershipRepo;
 import com.pages.specs.ListingSpecs;
 import com.pages.util.UtilService;
 import lombok.RequiredArgsConstructor;
@@ -56,8 +57,7 @@ public class ListingTransactionService {
     private final ListingOfferRepo listingOfferRepo;
     private final MessageSource messageSource;
     private final ShippingOptionService shippingOptionService;
-    private final VipMembershipRepo vipMembershipRepo;
-
+    private final BusinessAuditService businessAuditService;
 
     private static final Set<String> DIMENSION_REQUIRED_CATEGORIES = Set.of(
             "automotive",
@@ -82,9 +82,9 @@ public class ListingTransactionService {
 
 
 
-    public void CreateListing(ListTransRequest dto) {
+    public ListingTransaction CreateListing(ListTransRequest dto) {
         ListingTransaction newTransaction = new ListingTransaction(dto);
-        listingTransactionRepo.save(newTransaction);
+        return listingTransactionRepo.save(newTransaction);
     }
 
     private ListingStatus getListingStatus(String status) {
@@ -220,9 +220,9 @@ public class ListingTransactionService {
 
             if(sellerProfile!=null){
                 //prevent listing for problematic sellers
-                boolean isNotEligible =sellerProfile.getStatus()==SellerStatus.BLOCKED
-                        ||sellerProfile.getStatus()==SellerStatus.SUSPENDED
-                        ||sellerProfile.getStatus()==SellerStatus.PENDING;
+                // Prevent listing for sellers who are not active
+                boolean isNotEligible =
+                        sellerProfile.getStatus() != SellerStatus.ACTIVE;
 
                 if(isNotEligible){
                     throw new DuplicateKeyException(
@@ -245,6 +245,10 @@ public class ListingTransactionService {
                             messageSource.getMessage("api.listing.not_found", null, "Listing not found.", locale)
                     ));
 
+            if(listing.getInventory().getStatus()==InventoryStatus.SOLD || listing.getInventory().getStatus()==InventoryStatus.RESERVED){
+                String msg = messageSource.getMessage("api.listing.edit.reserved", null, "This listing is currently reserved and cannot be modified.", locale);
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+            }
             // =====================================================
             // 5. GET INVENTORY
             // =====================================================
@@ -292,6 +296,9 @@ public class ListingTransactionService {
 // 8. UPDATE PRODUCT CATALOG
 // =====================================================
             ProductCatalog productCatalog = inventoryItem.getProductCatalog();
+
+            String previousName = productCatalog.getName();
+
             if (productCatalog == null) {
                 throw new IllegalStateException(
                         messageSource.getMessage("api.listing.catalog.missing", null, "Product catalog entry not found.", locale)
@@ -308,20 +315,15 @@ public class ListingTransactionService {
             productCatalog.setName(productData.getName());
             productCatalog.setDescription(productData.getDescription());
             productCatalog.setSlug(UtilService.formatNameToSlug(productData.getName()));
-            productCatalogService.save(productCatalog);
+           ProductCatalog savedProductCatalog= productCatalogService.save(productCatalog);
 // =====================================================
 // 9. UPDATE INVENTORY
 // =====================================================
-
-            ShippingCostPayer payer = productData
-                    .getShippingCostPayer().equalsIgnoreCase("buyer")?ShippingCostPayer.BUYER:ShippingCostPayer.SELLER;
-
             inventoryItem.setDeliveryInfo(productData.getShippingInfo());
             inventoryItem.setItemSize(inventoryItemService.getItemDimension(productData.getItemSize()));
             inventoryItem.setPersonalCollectionAvailable(productData.isPersonalCollectionAvailable());
             inventoryItem.setCollectionCity(productData.getCollectionCity());
             inventoryItem.setQuantity(productData.getQuantity());
-            inventoryItem.setShippingCostPayer(payer);
 
             if (StringUtils.hasText(productData.getProductionYear())) {
                 inventoryItem.setProductionYear(productData.getProductionYear());
@@ -347,7 +349,7 @@ public class ListingTransactionService {
             }
             inventoryItem.setQuantity(productData.getQuantity());
             inventoryItem.setSku(productData.getSku());
-            inventoryItemService.save(inventoryItem);
+           InventoryItem savedInventoryItem= inventoryItemService.save(inventoryItem);
 // =====================================================
 // 10. UPDATE PRICE
 // =====================================================
@@ -377,7 +379,46 @@ public class ListingTransactionService {
             ListingStatus status = getListingStatus(productData.getStatus());
             listing.setListingStatus(status);
             listing.setConfirmationStatus(status==ListingStatus.PUBLISHED?null:listing.getConfirmationStatus());
-            listingTransactionRepo.save(listing);
+
+
+            // AUDIT: Listing created
+            ListingTransaction savedListing =
+                    listingTransactionRepo.save(listing);
+
+            Map<String, Object> auditMetadata = new HashMap<>();
+            auditMetadata.put("listingId", savedListing.getId());
+            auditMetadata.put("inventoryItemId", savedInventoryItem.getId());
+            auditMetadata.put("sellerId", sellerProfile.getId());
+            auditMetadata.put("productName", savedProductCatalog.getName());
+            auditMetadata.put("listingStatus", savedListing.getListingStatus().name());
+            auditMetadata.put("initialPrice", productData.getPrice());
+            auditMetadata.put("currency", "PLN");
+            auditMetadata.put("previousProductName", previousName);
+            auditMetadata.put("newProductName",
+                    savedInventoryItem.getProductCatalog() != null
+                            ? savedInventoryItem.getProductCatalog().getName()
+                            : null);
+            auditMetadata.put("previousPrice", oldPrice);
+            auditMetadata.put("newPrice", newPrice);
+
+            AuditEventCommand auditCommand = new AuditEventCommand(
+                    "LISTING",
+                    savedListing.getId().toString(),
+                    AuditEventType.LISTING_UPDATED.name(),
+                    null,
+                    savedListing.getListingStatus().name(),
+                    AuditSource.API,
+                    isAdmin?"Admin updated a listing":"Seller updated a listing",
+                    auditMetadata,
+                    savedListing.getId().toString(),
+                    null,
+                    null
+            );
+
+            businessAuditService.record(
+                    auditCommand,
+                    new AuditActor(appUser.getId().toString(), isAdmin?"ADMIN":"USER")
+            );
 
 // =====================================================
 // 13. RESPONSE
@@ -506,11 +547,9 @@ public class ListingTransactionService {
                 );
             }
 
-            // 9. Validate seller eligibility
+            // 9 Prevent listing for sellers who are not active
             boolean isNotEligible =
-                    seller.getStatus() == SellerStatus.BLOCKED
-                            || seller.getStatus() == SellerStatus.SUSPENDED
-                            || seller.getStatus() == SellerStatus.PENDING;
+                    seller.getStatus() != SellerStatus.ACTIVE;
 
             if (isNotEligible) {
                 throw new ResponseStatusException(
@@ -571,7 +610,7 @@ public class ListingTransactionService {
             }
 
             // 13. Prevent editing reserved or sold items
-            if (inventoryItem.getStatus() == InventoryStatus.RESERVED) {
+            if (inventoryItem.getStatus() == InventoryStatus.RESERVED ||inventoryItem.getStatus() == InventoryStatus.SOLD ) {
                 throw new ResponseStatusException(
                         HttpStatus.CONFLICT,
                         messageSource.getMessage(
@@ -633,7 +672,7 @@ public class ListingTransactionService {
             productCatalog.setDescription(productData.getDescription());
             productCatalog.setSlug(UtilService.formatNameToSlug(productData.getName()));
 
-            productCatalogService.save(productCatalog);
+           ProductCatalog savedProductCatalog=  productCatalogService.save(productCatalog);
 
             // 15. Update inventory
             inventoryItem.setDeliveryInfo(productData.getShippingInfo());
@@ -689,7 +728,7 @@ public class ListingTransactionService {
             inventoryItem.setQuantity(productData.getQuantity());
             inventoryItem.setSku(productData.getSku());
 
-            inventoryItemService.save(inventoryItem);
+           InventoryItem savedInventoryItem= inventoryItemService.save(inventoryItem);
 
             // 16. Update price
             InventoryItemPrice currentPrice =
@@ -730,7 +769,47 @@ public class ListingTransactionService {
             // 18. Update listing status
             listing.setListingStatus(getListingStatus(productData.getStatus()));
 
-            return listingTransactionRepo.save(listing);
+
+            // AUDIT: Listing created
+            ListingTransaction savedListing =
+                    listingTransactionRepo.save(listing);
+
+            Map<String, Object> auditMetadata = new HashMap<>();
+            auditMetadata.put("listingId", savedListing.getId());
+            auditMetadata.put("inventoryItemId", savedInventoryItem.getId());
+            auditMetadata.put("sellerId", seller.getId());
+            auditMetadata.put("productName", savedProductCatalog.getName());
+            auditMetadata.put("listingStatus", savedListing.getListingStatus().name());
+            auditMetadata.put("initialPrice", productData.getPrice());
+            auditMetadata.put("currency", "PLN");
+            auditMetadata.put("newProductName",
+                    savedInventoryItem.getProductCatalog() != null
+                            ? savedInventoryItem.getProductCatalog().getName()
+                            : null);
+            auditMetadata.put("previousPrice", oldPrice);
+            auditMetadata.put("newPrice", newPrice);
+
+            AuditEventCommand auditCommand = new AuditEventCommand(
+                    "LISTING",
+                    savedListing.getId().toString(),
+                    AuditEventType.LISTING_UPDATED.name(),
+                    null,
+                    savedListing.getListingStatus().name(),
+                    AuditSource.API,
+                   "Seller updated a listing",
+                    auditMetadata,
+                    savedListing.getId().toString(),
+                    null,
+                    null
+            );
+
+            businessAuditService.record(
+                    auditCommand,
+                    new AuditActor(seller
+                            .getUser().getId().toString(), "USER")
+            );
+
+            return savedListing;
         }catch (ResponseStatusException e){
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,e.getReason());
         }
@@ -838,29 +917,7 @@ public class ListingTransactionService {
             }
 
             String username = jwt.getSubject();
-
-            AppUser appUser;
-
-            ListingSource listingSource;
-
-            if (productData.getVipUserId() != null) {
-
-                Long vipUserId=Long.valueOf(productData.getVipUserId());
-                if (!vipMembershipRepo.existsByUserId(vipUserId)) {
-                    throw new InvalidOperationException(
-                            "Selected user is not a Kasoa VIP member."
-                    );
-                }
-
-                appUser = appUserDetailsService.getAppUserId(vipUserId);
-                listingSource = ListingSource.VIP_ASSISTED;
-
-            } else {
-
-                appUser = appUserDetailsService
-                        .getAppUserByUsername(username);
-                listingSource = ListingSource.SELF_SERVICE;
-            }
+            AppUser appUser = appUserDetailsService.getAppUserByUsername(username);
 
             SellerProfileDto sellerProfileDto = SellerProfileDto.builder()
                     .user(appUser)
@@ -875,9 +932,9 @@ public class ListingTransactionService {
                     sellerProfileService.findOrCreateSellerProfile(sellerProfileDto);
 
             //prevent listing for problematic sellers
-            boolean isNotEligible =sellerProfile.getStatus()==SellerStatus.BLOCKED
-                    ||sellerProfile.getStatus()==SellerStatus.SUSPENDED
-                    ||sellerProfile.getStatus()==SellerStatus.PENDING;
+            // Prevent listing for sellers who are not active
+            boolean isNotEligible =
+                    sellerProfile.getStatus() != SellerStatus.ACTIVE;
 
             if(isNotEligible){
                 throw new DuplicateKeyException(
@@ -909,7 +966,6 @@ public class ListingTransactionService {
                     .collectionCity(productData.getCollectionCity())
                     .productionYear(productData.getProductionYear())
                     .model(productData.getModel())
-                    .shippingCostPayer(productData.getShippingCostPayer())
                     .itemNumber(productData.getItemNumber())
                     .status(InventoryStatus.AVAILABLE)
                     .build();
@@ -926,14 +982,43 @@ public class ListingTransactionService {
                     .reason("Initial listing price")
                     .build();
             inventoryItemPriceService.addNewPrice(inventoryItemPriceDto);
+
             //product images
             mediaService.uploadProductImage(productData.getImages(), productData.getImageSortOrder(), savedInventoryItem);
             ListTransRequest listTrans = ListTransRequest.builder()
                     .inventory(savedInventoryItem)
-                    .listingSource(listingSource)
                     .listingStatus(getListingStatus(productData.getStatus()))
                     .build();
-            CreateListing(listTrans);
+            ListingTransaction savedListing= CreateListing(listTrans);
+
+            Map<String, Object> auditMetadata = new HashMap<>();
+            auditMetadata.put("listingId", savedListing.getId());
+            auditMetadata.put("inventoryItemId", savedInventoryItem.getId());
+            auditMetadata.put("sellerId", sellerProfile.getId());
+            auditMetadata.put("productName", savedProductCatalog.getName());
+            auditMetadata.put("listingStatus", savedListing.getListingStatus().name());
+            auditMetadata.put("initialPrice", productData.getPrice());
+            auditMetadata.put("currency", "PLN");
+
+            AuditEventCommand auditCommand = new AuditEventCommand(
+                    "LISTING",
+                    savedListing.getId().toString(),
+                    AuditEventType.LISTING_CREATED.name(),
+                    null,
+                    savedListing.getListingStatus().name(),
+                    AuditSource.API,
+                    "Seller created a listing",
+                    auditMetadata,
+                    savedListing.getId().toString(),
+                    null,
+                    null
+            );
+
+            businessAuditService.record(
+                    auditCommand,
+                    new AuditActor(appUser.getId().toString(), "USER")
+            );
+
             //notifications
             emailNotificationService.sendProductCreatedNotification(appUser.getUsername(),
                     appUser.getFirstName() + " " + appUser.getLastName(), productData.getName(), BigDecimal.valueOf(Long.parseLong(String.valueOf(productData.getPrice()))));
@@ -999,7 +1084,8 @@ public class ListingTransactionService {
                 .and(ListingSpecs.isPersonalCollectionAvailable(dto.isCollectionAvailable()))
                 .and(ListingSpecs.hasCollectionCity(dto.collectionCity()))
                 .and(ListingSpecs.isNotSold())
-                .and(hasBrand(dto.brand()));
+                .and(hasBrand(dto.brand()))
+                .and(ListingSpecs.isSellerActive());
         Page<ListTransResponse> listings = listingTransactionRepo.findAll(specification, pageable)
                 .map(listing -> {
                     Long inventoryId = listing.getInventory().getId();
@@ -1042,38 +1128,72 @@ public class ListingTransactionService {
                 .totalElements(listings.getTotalElements())
                 .build();
     }
+
+
+
     @Transactional
-    public ResponseDto<Object> validateBuyerOffer(Jwt jwt, Long listingId, BigDecimal offer) {
+    public ResponseDto<Object> validateBuyerOffer(
+            Jwt jwt,
+            Long listingId,
+            BigDecimal offer
+    ) {
         Locale locale = LocaleContextHolder.getLocale();
+
         if (jwt == null) {
-            String msg = messageSource.getMessage("api.listing.offer.auth.required", null, "Invalid operation, user must log in to make an offer.", locale);
+            String msg = messageSource.getMessage(
+                    "api.listing.offer.auth.required",
+                    null,
+                    "Invalid operation, user must log in to make an offer.",
+                    locale
+            );
+
             return ResponseDto.builder()
                     .data(false)
                     .message(msg)
                     .httpStatus(HttpStatus.BAD_REQUEST.value())
                     .build();
         }
+
         AppUser appUser = appUserDetailsService.getAppUserByUsername(jwt.getSubject());
         Long userId = appUser.getId();
+
         if (offer == null || offer.signum() <= 0) {
-            String msg = messageSource.getMessage("api.listing.offer.amount.invalid", null, "Invalid offer amount value provided.", locale);
+            String msg = messageSource.getMessage(
+                    "api.listing.offer.amount.invalid",
+                    null,
+                    "Invalid offer amount value provided.",
+                    locale
+            );
+
             return ResponseDto.builder()
                     .data(false)
                     .message(msg)
                     .httpStatus(HttpStatus.BAD_REQUEST.value())
                     .build();
         }
+
         InventoryItem inventory = listingTransactionRepo.findById(listingId)
                 .map(ListingTransaction::getInventory)
                 .orElse(null);
+
         if (inventory != null) {
             var priceData = inventoryItemPriceService.getPrices(inventory.getId());
-            BigDecimal minPrice = priceData.getSellerMinPrice() != null ? priceData.getSellerMinPrice() : priceData.getSellerNewPrice();
-            BigDecimal currentPrice = priceData.getSellerNewPrice() != null ? priceData.getSellerNewPrice() : BigDecimal.ZERO;
+
+            BigDecimal minPrice = priceData.getSellerMinPrice() != null
+                    ? priceData.getSellerMinPrice()
+                    : priceData.getSellerNewPrice();
+
+            BigDecimal currentPrice = priceData.getSellerNewPrice() != null
+                    ? priceData.getSellerNewPrice()
+                    : BigDecimal.ZERO;
+
             boolean withinFloorLimit = offer.compareTo(minPrice) >= 0;
             boolean belowAskingPrice = offer.compareTo(currentPrice) <= 0;
-            Instant offerValidTo = Instant.now().plus(15, ChronoUnit.MINUTES);
+
+            Instant offerValidTo = Instant.now().plus(30, ChronoUnit.MINUTES);
+
             if (withinFloorLimit && belowAskingPrice) {
+
                 ListingOffer listingOffer = ListingOffer.builder()
                         .status(OfferStatus.ACCEPTED)
                         .listingId(listingId)
@@ -1081,36 +1201,97 @@ public class ListingTransactionService {
                         .offeredPrice(offer)
                         .expiresAt(offerValidTo)
                         .build();
-                listingOfferRepo.save(listingOffer);
-                String msg = messageSource.getMessage("api.listing.offer.status.accepted", null,
-                        "Offer accepted, you have 30 minutes to checkout.", locale);
 
+                ListingOffer savedOffer = listingOfferRepo.save(listingOffer);
+
+                // Audit accepted offer
+                Map<String, Object> metadata = new HashMap<>();
+                metadata.put("listingId", listingId);
+                metadata.put("listingOfferId", savedOffer.getId());
+                metadata.put("inventoryItemId", inventory.getId());
+                metadata.put("buyerId", userId);
+
+                if (inventory.getSeller() != null) {
+                    metadata.put("sellerId", inventory.getSeller().getId());
+                }
+
+                metadata.put("askingPrice", currentPrice);
+                metadata.put("minimumAcceptedPrice", minPrice);
+                metadata.put("offeredPrice", offer);
+                metadata.put("offerExpiresAt", offerValidTo.toString());
+                metadata.put("offerStatus", OfferStatus.ACCEPTED.name());
+
+                AuditEventCommand auditCommand = new AuditEventCommand(
+                        "LISTING_OFFER",
+                        String.valueOf(savedOffer.getId()),
+                        "LISTING_OFFER_ACCEPTED",
+                        null,
+                        OfferStatus.ACCEPTED.name(),
+                        AuditSource.API,
+                        "Buyer offer accepted for listing " + listingId,
+                        metadata,
+                        null,
+                        null,
+                        null
+                );
+
+                businessAuditService.record(
+                        auditCommand,
+                        new AuditActor(String.valueOf(userId), "USER")
+                );
+
+                String msg = messageSource.getMessage(
+                        "api.listing.offer.status.accepted",
+                        null,
+                        "Offer accepted, you have 30 minutes to checkout.",
+                        locale
+                );
 
                 OfferResponse offerDto = OfferResponse.builder()
                         .price(offer)
                         .serviceCharge(pricingService.getServiceCharge(offer))
-                        .shipping(shippingOptionService.calculateSingleShippingPrice(inventory,DeliveryOption.HOME_COURIER.name()))
+                        .shipping(shippingOptionService.calculateSingleShippingPrice(
+                                inventory,
+                                DeliveryOption.HOME_COURIER.name()
+                        ))
                         .build();
+
                 return ResponseDto.builder()
                         .data(offerDto)
                         .message(msg)
                         .httpStatus(HttpStatus.OK.value())
                         .build();
             }
-            String msg = messageSource.getMessage("api.listing.offer.status.rejected", null, "Offer not accepted.", locale);
+
+            String msg = messageSource.getMessage(
+                    "api.listing.offer.status.rejected",
+                    null,
+                    "Offer not accepted.",
+                    locale
+            );
+
             return ResponseDto.builder()
                     .data(false)
                     .message(msg)
                     .httpStatus(HttpStatus.BAD_REQUEST.value())
                     .build();
         }
-        String msg = messageSource.getMessage("api.listing.offer.error.item_not_found", null, "Item does not exist.", locale);
+
+        String msg = messageSource.getMessage(
+                "api.listing.offer.error.item_not_found",
+                null,
+                "Item does not exist.",
+                locale
+        );
+
         return ResponseDto.builder()
                 .data(false)
                 .message(msg)
                 .httpStatus(HttpStatus.NOT_FOUND.value())
                 .build();
     }
+
+
     @Transactional(readOnly = true)
     public ListPageDto myCatalogFeed(Jwt jwt, String query,int page, int size) {
         if (jwt == null) {
@@ -1285,28 +1466,75 @@ public class ListingTransactionService {
     @Transactional
     public void deleteListing(Jwt jwt, Long listing) {
         Locale locale = LocaleContextHolder.getLocale();
+
         if (jwt != null) {
             listingTransactionRepo.findById(listing).ifPresent(item -> {
                 InventoryItem inventoryItem = item.getInventory();
+
                 if (inventoryItem.getStatus().equals(InventoryStatus.RESERVED)) {
                     throw new InvalidOperationException(
-                            messageSource.getMessage("api.listing.delete.reserved", null, "Product has been reserved.", locale)
+                            messageSource.getMessage(
+                                    "api.listing.delete.reserved",
+                                    null,
+                                    "Product has been reserved.",
+                                    locale
+                            )
                     );
                 }
+
                 if (inventoryItem.getStatus().equals(InventoryStatus.SOLD)) {
                     throw new InvalidOperationException(
-                            messageSource.getMessage("api.listing.delete.sold", null, "Product already sold.", locale)
+                            messageSource.getMessage(
+                                    "api.listing.delete.sold",
+                                    null,
+                                    "Product already sold.",
+                                    locale
+                            )
                     );
                 }
+
+                // Capture the state before deletion.
+                String previousStatus = inventoryItem.getStatus() != null
+                        ? inventoryItem.getStatus().name()
+                        : null;
+
+                Long listingId = item.getId();
+                Long inventoryItemId = inventoryItem.getId();
+
+                // Delete listing and associated data.
                 listingTransactionRepo.delete(item);
                 inventoryItemPriceService.deleteInventoryPrice(inventoryItem);
+
                 try {
                     mediaService.deleteAllByInventoryItem(inventoryItem);
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
+
                 inventoryItem.setProductCatalog(null);
                 inventoryItemService.deleteInventory(inventoryItem);
+
+                // Record the successful listing deletion.
+                Map<String, Object> metadata = new HashMap<>();
+                metadata.put("listingId", listingId);
+                metadata.put("inventoryItemId", inventoryItemId);
+                metadata.put("inventoryStatusBeforeDeletion", previousStatus);
+
+                AuditEventCommand auditCommand = new AuditEventCommand(
+                        "LISTING_TRANSACTION",
+                        String.valueOf(listingId),
+                        "LISTING_DELETED",
+                        previousStatus,
+                        "DELETED",
+                        AuditSource.API,
+                        "Listing deleted",
+                        metadata,
+                        null,
+                        null,
+                        null
+                );
+
+                businessAuditService.record(auditCommand);
             });
         }
     }

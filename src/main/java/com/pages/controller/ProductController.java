@@ -93,7 +93,7 @@ public class ProductController {
 
     @GetMapping("/top6-categories")
     public List<CategoryResponse> top6StoreCategories(){
-       return categoryService.top6Categories();
+       return categoryService.top10Categories();
     }
 
     @GetMapping("/all-categories")

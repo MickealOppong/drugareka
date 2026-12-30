@@ -1,16 +1,16 @@
 package com.pages.service;
 
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
 import com.pages.dto.*;
-import com.pages.enums.ListingStatus;
+import com.pages.enums.AuditSource;
 import com.pages.enums.PayoutStatus;
 import com.pages.enums.SellerStatus;
-import com.pages.exception.EntityNotFoundException;
 import com.pages.exception.InvalidOperationException;
 import com.pages.model.*;
 import com.pages.repository.SellerPayoutRepo;
 import com.pages.repository.SellerProfileRepo;
 import com.pages.specs.SellerProfileSpec;
-import com.pages.specs.SellerShipmentSpecs;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +41,7 @@ public class SellerProfileService {
     private final AppUserDetailsService appUserDetailsService;
     private final SellerPayoutRepo sellerPayoutRepo;
     private final MessageSource messageSource;
+    private final BusinessAuditService businessAuditService;
 
 
     private SellerStatus getSellerStatus(String status) {
@@ -55,7 +56,7 @@ public class SellerProfileService {
     }
 
     public SellerProfile getSeller(Long id){
-        return sellerProfileRepo.findById(id).orElse(null);
+       return sellerProfileRepo.findById(id).orElse(null);
     }
 
     public Long totalSellers(Instant date){
@@ -63,11 +64,11 @@ public class SellerProfileService {
     }
 
     public SellerProfile findOrCreateSellerProfile(SellerProfileDto dto){
-        return    sellerProfileRepo.findByUser(dto.getUser())
-                .orElseGet(()->{
-                    SellerProfile profile = new SellerProfile(dto);
-                    return sellerProfileRepo.save(profile);
-                });
+              return    sellerProfileRepo.findByUser(dto.getUser())
+                         .orElseGet(()->{
+                     SellerProfile profile = new SellerProfile(dto);
+                     return sellerProfileRepo.save(profile);
+                 });
     }
 
     public String getStripeAccountId(Jwt jwt){
@@ -84,33 +85,66 @@ public class SellerProfileService {
 
     @Transactional
     public boolean changeStatus(SellerProfileUpdate dto) {
-        try {
-            SellerProfile seller = sellerProfileRepo.findById(dto.getSellerId())
-                    .orElse(null);
 
-            if (seller == null) {
-                log.warn("Seller profile not found for seller id: {}", dto.getSellerId());
-                return false;
-            }
+        SellerProfile seller = sellerProfileRepo.findById(dto.getSellerId())
+                .orElse(null);
 
-            SellerStatus newStatus = getSellerStatus(dto.getStatus());
-
-            seller.setStatus(newStatus);
-            seller.setReason(dto.getReason());
-
-            sellerProfileRepo.save(seller);
-
-            return true;
-
-        } catch (Exception e) {
-            log.error(
-                    "Update failed for seller id: {}. Reason: {}",
-                    dto.getSellerId(),
-                    e.getMessage(),
-                    e
-            );
+        if (seller == null) {
+            log.warn("Seller profile not found for seller id: {}", dto.getSellerId());
             return false;
         }
+
+        SellerStatus oldStatus = seller.getStatus();
+        SellerStatus newStatus = getSellerStatus(dto.getStatus());
+
+        String oldReason = seller.getReason();
+        String newReason = dto.getReason();
+
+        // Avoid unnecessary updates and duplicate audit events.
+        if (oldStatus == newStatus &&
+                Objects.equals(oldReason, newReason)) {
+            return true;
+        }
+
+        seller.setStatus(newStatus);
+        seller.setReason(newReason);
+
+        sellerProfileRepo.save(seller);
+
+        Map<String, Object> metadata = new HashMap<>();
+
+        metadata.put("sellerProfileId", seller.getId());
+        metadata.put("sellerUserId", seller.getUser().getId());
+        metadata.put("previousStatus", oldStatus != null ? oldStatus.name() : null);
+        metadata.put("newStatus", newStatus.name());
+        metadata.put("previousReason", oldReason);
+        metadata.put("newReason", newReason);
+
+        AuditEventCommand command = new AuditEventCommand(
+                "SELLER_PROFILE",
+                seller.getId().toString(),
+                "SELLER_STATUS_CHANGED",
+                oldStatus != null ? oldStatus.name() : null,
+                newStatus.name(),
+                AuditSource.ADMIN,
+                "Seller account status changed from "
+                        + oldStatus + " to " + newStatus,
+                metadata,
+                null,
+                null,
+                null
+        );
+
+        businessAuditService.record(command);
+
+        log.info(
+                "Seller status updated. Seller ID: {}, Previous: {}, New: {}",
+                seller.getId(),
+                oldStatus,
+                newStatus
+        );
+
+        return true;
     }
 
     public SellerProfile getSellerProfile(Long userId){
@@ -129,35 +163,35 @@ public class SellerProfileService {
         Specification<SellerProfile> specification = Specification
                 .where(SellerProfileSpec.matchesSearch(query));
 
-        Page<SellerProfileResponse> sellers = sellerProfileRepo.findAll(specification,pageable)
-                .map(sellerProfile -> {
-                    return SellerProfileResponse.builder()
-                            .sellerId(sellerProfile.getId())
-                            .currentYearGrossVolumePln(sellerProfile.getCurrentYearGrossVolumePln())
-                            .fullLegalName(sellerProfile.getFullLegalName())
-                            .currentYearSalesCount(sellerProfile.getCurrentYearSalesCount())
-                            .dac7FlaggedAt(sellerProfile.getDac7FlaggedAt())
-                            .status(sellerProfile.getStatus().name())
-                            .numberOfCancelledOrders(sellerProfile.getNumberOfCancelledOrders())
-                            .identityVerified(sellerProfile.isIdentityVerified())
-                            .verifiedAt(sellerProfile.getVerifiedAt())
-                            .totalSales(sellerProfile.getTotalSales())
-                            .stripeAccountId(sellerProfile.getStripeAccountId())
-                            .stripeAccountUpdatedAt(sellerProfile.getStripeAccountUpdatedAt())
-                            .stripeChargesEnabled(sellerProfile.isStripeChargesEnabled())
-                            .stripePayoutsEnabled(sellerProfile.isStripePayoutsEnabled())
-                            .totalSettlement(sellerProfile.getTotalSettlement())
-                            .stripeTransfersStatus(sellerProfile.getStripeTransfersStatus())
-                            .userId(sellerProfile.getUser().getId())
-                            .stripeOnboardingComplete(sellerProfile.isStripeOnboardingComplete())
-                            .build();
-                });
-        return ListPageSellerProfile.builder()
-                .sellers(sellers.getContent())
-                .accumulatedItems(getAccumulatedItemsFromPage(sellers.getNumber(),sellers.getSize(),sellers.getTotalElements()))
-                .page(sellers.getNumber())
-                .pageSize(sellers.getSize())
-                .build();
+       Page<SellerProfileResponse> sellers = sellerProfileRepo.findAll(specification,pageable)
+               .map(sellerProfile -> {
+                   return SellerProfileResponse.builder()
+                           .sellerId(sellerProfile.getId())
+                           .currentYearGrossVolumePln(sellerProfile.getCurrentYearGrossVolumePln())
+                           .fullLegalName(sellerProfile.getFullLegalName())
+                           .currentYearSalesCount(sellerProfile.getCurrentYearSalesCount())
+                           .dac7FlaggedAt(sellerProfile.getDac7FlaggedAt())
+                           .status(sellerProfile.getStatus().name())
+                           .numberOfCancelledOrders(sellerProfile.getNumberOfCancelledOrders())
+                           .identityVerified(sellerProfile.isIdentityVerified())
+                           .verifiedAt(sellerProfile.getVerifiedAt())
+                           .totalSales(sellerProfile.getTotalSales())
+                           .stripeAccountId(sellerProfile.getStripeAccountId())
+                           .stripeAccountUpdatedAt(sellerProfile.getStripeAccountUpdatedAt())
+                           .stripeChargesEnabled(sellerProfile.isStripeChargesEnabled())
+                           .stripePayoutsEnabled(sellerProfile.isStripePayoutsEnabled())
+                           .totalSettlement(sellerProfile.getTotalSettlement())
+                           .stripeTransfersStatus(sellerProfile.getStripeTransfersStatus())
+                           .userId(sellerProfile.getUser().getId())
+                           .stripeOnboardingComplete(sellerProfile.isStripeOnboardingComplete())
+                           .build();
+               });
+       return ListPageSellerProfile.builder()
+               .sellers(sellers.getContent())
+               .accumulatedItems(getAccumulatedItemsFromPage(sellers.getNumber(),sellers.getSize(),sellers.getTotalElements()))
+               .page(sellers.getNumber())
+               .pageSize(sellers.getSize())
+               .build();
     }
 
 
@@ -336,14 +370,14 @@ public class SellerProfileService {
         try {
             // STEP 1: Aggregate order financial splits by Seller ID to prevent multiple database hits
 
-            // Protect arithmetic against uninstantiated null fee fields safely
-            BigDecimal itemPrice = item.getSellerPrice() != null ? item.getSellerPrice() : BigDecimal.ZERO;
-            BigDecimal shippingCost = item.getShippingCost() != null ? item.getShippingCost() : BigDecimal.ZERO;
-            BigDecimal totalLineAmount = itemPrice.add(shippingCost);
+                // Protect arithmetic against uninstantiated null fee fields safely
+                BigDecimal itemPrice = item.getSellerPrice() != null ? item.getSellerPrice() : BigDecimal.ZERO;
+                BigDecimal shippingCost = item.getShippingCost() != null ? item.getShippingCost() : BigDecimal.ZERO;
+                BigDecimal totalLineAmount = itemPrice.add(shippingCost);
 
 
             // STEP 2: Process each distinct vendor exactly once
-            Long sellerId = item.getSeller().getId();
+           Long sellerId = item.getSeller().getId();
             SellerProfile seller = sellerProfileRepo.findByIdForUpdate(sellerId)
                     .orElseThrow(() -> new InvalidOperationException("Seller profile not found for user ID: " + sellerId));
 
@@ -381,7 +415,12 @@ public class SellerProfileService {
      * and recording the return values within a transparent settlement deduction layer.
      */
     @Transactional
-    public void updateSellerTotalPayoutWithRefund(ListingOrderItem orderItem) {
+
+    public void updateSellerTotalPayoutWithRefund(
+            ListingOrderItem orderItem,
+            AuditSource auditSource,
+            AuditActor auditActor
+    ) {
         if (orderItem == null || orderItem.getSeller() == null) {
             log.error("Refund Engine: Aborting execution. Missing Order Item or Seller payload context.");
             return;
@@ -393,34 +432,96 @@ public class SellerProfileService {
             log.warn("Refund Engine: Processing financial return transaction for Seller: {} [Order Item ID: {}]",
                     seller.getUser().getUsername(), orderItem.getId());
 
-            // Protect arithmetic against uninstantiated null fee fields safely
-            BigDecimal itemPrice = orderItem.getSellerPrice() != null ? orderItem.getSellerPrice() : BigDecimal.ZERO;
+            BigDecimal itemPrice = orderItem.getSellerPrice() != null
+                    ? orderItem.getSellerPrice()
+                    : BigDecimal.ZERO;
 
-            //  STEP 1: PRESERVE HISTORICAL GROSS VALUES (Do NOT touch totalSales!)
-            // Instead, we subtract the return volume directly out of their net payout settlement account ledger.
-            BigDecimal currentSettlement = seller.getTotalSettlement() != null ? seller.getTotalSettlement() : BigDecimal.ZERO;
-            seller.setTotalSettlement(currentSettlement.subtract(itemPrice));
+            // Preserve historical gross values.
+            BigDecimal currentSettlement = seller.getTotalSettlement() != null
+                    ? seller.getTotalSettlement()
+                    : BigDecimal.ZERO;
 
+            BigDecimal previousSettlement = currentSettlement;
+            BigDecimal newSettlement = currentSettlement.subtract(itemPrice);
+            seller.setTotalSettlement(newSettlement);
 
-            // STEP 2: REGULATORY CALENDAR-YEAR TAX ADJUSTMENTS
-            // Note: DAC7 regulations mandate that gross volume calculations reflect actual value processing.
-            // If the transaction failed before fulfillment, update the current year gross volume accordingly.
-            BigDecimal currentYearVolume = seller.getCurrentYearGrossVolumePln() != null ? seller.getCurrentYearGrossVolumePln() : BigDecimal.ZERO;
+            // Regulatory calendar-year tax adjustments.
+            BigDecimal currentYearVolume = seller.getCurrentYearGrossVolumePln() != null
+                    ? seller.getCurrentYearGrossVolumePln()
+                    : BigDecimal.ZERO;
+
+            BigDecimal previousYearVolume = currentYearVolume;
+            BigDecimal newYearVolume;
+
             if (currentYearVolume.compareTo(itemPrice) >= 0) {
-                seller.setCurrentYearGrossVolumePln(currentYearVolume.subtract(itemPrice));
+                newYearVolume = currentYearVolume.subtract(itemPrice);
             } else {
-                seller.setCurrentYearGrossVolumePln(BigDecimal.ZERO);
+                newYearVolume = BigDecimal.ZERO;
             }
 
-            //update sales count
-            int currentSalesCount = seller.getCurrentYearSalesCount() != null ? seller.getCurrentYearSalesCount() : 0;
-            seller.setCurrentYearSalesCount(Math.max(0, currentSalesCount - 1));
+            seller.setCurrentYearGrossVolumePln(newYearVolume);
 
-            //update cancelled orders count;
-            long currentCancelledOrders = seller.getNumberOfCancelledOrders()!=null?seller.getNumberOfCancelledOrders():0L;
-            seller.setNumberOfCancelledOrders(currentCancelledOrders+1);
-            // Save our clean database updates back to your Railway instance rows
+            // Update sales count.
+            int currentSalesCount = seller.getCurrentYearSalesCount() != null
+                    ? seller.getCurrentYearSalesCount()
+                    : 0;
+
+            int previousSalesCount = currentSalesCount;
+            int newSalesCount;
+
+            if (currentSalesCount >= 0) {
+                newSalesCount = currentSalesCount - 1;
+            } else {
+                newSalesCount = 0;
+            }
+
+            seller.setCurrentYearSalesCount(newSalesCount);
+
+            // Update cancelled orders count.
+            long currentCancelledOrders = seller.getNumberOfCancelledOrders() != null
+                    ? seller.getNumberOfCancelledOrders()
+                    : 0L;
+
+            long previousCancelledOrders = currentCancelledOrders;
+            long newCancelledOrders = currentCancelledOrders + 1;
+
+            seller.setNumberOfCancelledOrders(newCancelledOrders);
+
+            // Save seller profile.
             sellerProfileRepo.save(seller);
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("orderItemId", orderItem.getId());
+            metadata.put("orderNumber", orderItem.getListingOrder().getOrderNumber());
+            metadata.put("refundAmount", itemPrice);
+            metadata.put("previousTotalSettlement", previousSettlement);
+            metadata.put("newTotalSettlement", newSettlement);
+            metadata.put("previousYearGrossVolume", previousYearVolume);
+            metadata.put("newYearGrossVolume", newYearVolume);
+            metadata.put("previousYearSalesCount", previousSalesCount);
+            metadata.put("newYearSalesCount", newSalesCount);
+            metadata.put("previousCancelledOrders", previousCancelledOrders);
+            metadata.put("newCancelledOrders", newCancelledOrders);
+
+            AuditEventCommand command = new AuditEventCommand(
+                    "SELLER_PROFILE",
+                    sellerUserId.toString(),
+                    "SELLER_PAYOUT_ADJUSTED_FOR_REFUND",
+                    previousSettlement.toPlainString(),
+                    newSettlement.toPlainString(),
+                    auditSource,
+                    "Seller financial settlement and annual sales figures adjusted following a refund",
+                    metadata,
+                    orderItem.getListingOrder().getOrderNumber(),
+                    null,
+                    null
+            );
+
+            if (auditActor == null) {
+                businessAuditService.record(command);
+            } else {
+                businessAuditService.record(command, auditActor);
+            }
 
             log.info("Refund Engine: Reversal successfully logged. Total Gross Sales preserved. Net Settlement adjusted down by -{} zł",
                     itemPrice);
@@ -431,12 +532,17 @@ public class SellerProfileService {
         });
     }
 
+
     public void updateSellerTotalPayoutWithOrderRefund(ListingOrder order){
         if(order.getItems().isEmpty()){
             return;
         }
         for(ListingOrderItem item : order.getItems()){
-            updateSellerTotalPayoutWithRefund(item);
+            updateSellerTotalPayoutWithRefund(
+                    item,
+                    AuditSource.SCHEDULED_TASK,
+                    new AuditActor("SYSTEM", "SYSTEM")
+            );
         }
     }
 
@@ -450,12 +556,12 @@ public class SellerProfileService {
 
             if(sellerProfile!=null){
                 BigDecimal settlements = sellerProfile.getTotalSettlement()!=null?sellerProfile.getTotalSettlement():BigDecimal.ZERO;
-                BigDecimal sales = sellerProfile.getTotalSales()!=null?sellerProfile.getTotalSales():BigDecimal.ZERO;
+              BigDecimal sales = sellerProfile.getTotalSales()!=null?sellerProfile.getTotalSales():BigDecimal.ZERO;
 
-                BigDecimal chargeBacks = sellerPayoutRepo.findAllBySellerIdAndStatus(sellerProfile.getId(), PayoutStatus.CHARGE_BACK)
-                        .stream().map(SellerPayout::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add);
+              BigDecimal chargeBacks = sellerPayoutRepo.findAllByStatus(PayoutStatus.CHARGE_BACK)
+                      .stream().map(SellerPayout::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add);
 
-                return sales.add(settlements).add(chargeBacks);
+               return sales.add(settlements).add(chargeBacks);
             }
             return BigDecimal.ZERO;
         }

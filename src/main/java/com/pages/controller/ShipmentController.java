@@ -1,16 +1,13 @@
 package com.pages.controller;
 
-import com.pages.dto.*;
-import com.pages.service.SellerPayoutService;
+import com.pages.dto.ListPageShipment;
+import com.pages.dto.ResponseDto;
+import com.pages.dto.ShipmentRequest;
 import com.pages.service.ShipmentService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.MediaType;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @Slf4j
 @RequestMapping("/api/shipment")
@@ -35,8 +32,8 @@ public class ShipmentController {
     }
 
     @PutMapping("/shipment-status")
-    public void updateStatus(@AuthenticationPrincipal Jwt jwt,ShipmentRequest request) {
-             shipmentService.updateShippingStatus(jwt,request);
+    public ResponseDto<Object> updateStatus(@AuthenticationPrincipal Jwt jwt,@RequestBody ShipmentRequest request) {
+            return shipmentService.updateShippingStatus(jwt,request);
     }
 
     @PutMapping("/return-status")

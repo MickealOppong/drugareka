@@ -5,9 +5,12 @@ import com.pages.dto.CourierResponse;
 import com.pages.dto.ShippingOptionRequest;
 import com.pages.enums.DeliveryOption;
 import com.pages.enums.ItemSize;
+import com.pages.enums.ListingStatus;
 import com.pages.enums.ShippingMethod;
 import com.pages.model.CartItem;
+import com.pages.model.Category;
 import com.pages.model.InventoryItem;
+import com.pages.repository.CategoryRepo;
 import com.pages.repository.ShippingOptionRepo;
 import com.pages.util.ShippingOption;
 import lombok.RequiredArgsConstructor;
@@ -16,11 +19,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -135,7 +139,6 @@ public class ShippingOptionService {
         }).toList();
     }
 
-    @Transactional
     public void editShippingOption(Jwt jwt, ShippingOptionRequest request) {
 
         if (jwt == null) {
@@ -152,8 +155,7 @@ public class ShippingOptionService {
             );
         }
 
-        ShippingOption shippingOption = shippingOptionRepo
-                .findById(request.getId())
+        ShippingOption shippingOption = shippingOptionRepo.findById(request.getId())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Shipping option not found"
@@ -165,29 +167,27 @@ public class ShippingOptionService {
         ItemSize itemSize =
                 getItemSize(request.getItemSize());
 
-        DeliveryOption deliveryOption =
-                getDeliveryOption(request.getBuyerOption());
+        DeliveryOption deliveryOption = getDeliveryOption(request.getBuyerOption());
 
-        boolean active = Boolean.TRUE.equals(request.getActive());
-
-        // Prevent duplicate active shipping options,
-        // excluding the record currently being edited.
-        if (active && shippingOptionRepo
-                .existsByItemSizeAndDeliveryOptionAndActiveTrueAndIdNot(
+        boolean duplicate = shippingOptionRepo
+                .existsByItemSizeAndDeliveryOptionAndShippingMethodAndIdNot(
                         itemSize,
                         deliveryOption,
+                        shippingMethod,
                         request.getId()
-                )) {
+                );
 
+        if (duplicate) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "An active shipping option already exists "
-                            + "for this item size and delivery option."
+                    "A shipping option already exists for this item size, delivery option and shipping method."
             );
         }
 
+
         shippingOption.setShippingMethod(shippingMethod);
         shippingOption.setItemSize(itemSize);
+
         shippingOption.setDeliveryOption(deliveryOption);
 
         if (request.getPrice() != null) {
@@ -198,7 +198,7 @@ public class ShippingOptionService {
             shippingOption.setDiscount(request.getDiscount());
         }
 
-        shippingOption.setActive(active);
+        shippingOption.setActive(request.getActive());
 
         shippingOptionRepo.save(shippingOption);
 
@@ -206,11 +206,7 @@ public class ShippingOptionService {
     }
 
 
-    @Transactional
-    public void addShippingOption(
-            Jwt jwt,
-            ShippingOptionRequest request
-    ) {
+    public void addShippingOption(Jwt jwt, ShippingOptionRequest request) {
 
         if (jwt == null) {
             throw new ResponseStatusException(
@@ -225,21 +221,20 @@ public class ShippingOptionService {
         ItemSize itemSize =
                 getItemSize(request.getItemSize());
 
-        DeliveryOption deliveryOption =
-                getDeliveryOption(request.getBuyerOption());
+        DeliveryOption deliveryOption = getDeliveryOption(request.getBuyerOption());
 
-        boolean active = Boolean.TRUE.equals(request.getActive());
-
-        if (active && shippingOptionRepo
-                .existsByItemSizeAndDeliveryOptionAndActiveTrue(
+        boolean duplicate = shippingOptionRepo
+                .existsByItemSizeAndDeliveryOptionAndShippingMethodAndIdNot(
                         itemSize,
-                        deliveryOption
-                )) {
+                        deliveryOption,
+                        shippingMethod,
+                        request.getId()
+                );
 
+        if (duplicate) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "An active shipping option already exists "
-                            + "for this item size and delivery option."
+                    "A shipping option already exists for this item size and shipping method."
             );
         }
 
@@ -247,8 +242,8 @@ public class ShippingOptionService {
                 .shippingMethod(shippingMethod)
                 .itemSize(itemSize)
                 .price(request.getPrice())
-                .active(active)
-                .deliveryOption(deliveryOption)
+                .active(request.getActive())
+                .deliveryOption(getDeliveryOption(request.getBuyerOption()))
                 .discount(request.getDiscount())
                 .build();
 

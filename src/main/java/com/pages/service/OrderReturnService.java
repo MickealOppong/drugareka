@@ -1,31 +1,21 @@
 package com.pages.service;
 
-import com.pages.dto.AddressResponse;
-import com.pages.dto.OrderReturnRequest;
+import com.pages.audit.AuditActor;
 import com.pages.enums.*;
-import com.pages.exception.AccessPermissionException;
-import com.pages.exception.EntityNotFoundException;
-import com.pages.exception.InvalidOperationException;
 import com.pages.model.*;
 import com.pages.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.MessageSource; // 🚀 i18n Core Engine
-import org.springframework.context.annotation.Lazy;
-import org.springframework.context.i18n.LocaleContextHolder; // 🚀 Dynamic language locator
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.List;
-import java.util.UUID;
-import java.util.stream.IntStream;
 
 @Slf4j
 @Service
@@ -73,7 +63,11 @@ public class OrderReturnService {
               paymentRefundLedgerService.createRefundFromSellerCancellation(lockedItem);
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
-            sellerProfileService.updateSellerTotalPayoutWithRefund(lockedItem);
+            sellerProfileService.updateSellerTotalPayoutWithRefund(
+                    lockedItem,
+                    AuditSource.SCHEDULED_TASK,
+                    new AuditActor(String.valueOf(authenticatedUser.getId()), "USER")
+            );
 
             //reverse service charge
             serviceChargeService.reverseCharge(lockedItem);
@@ -144,8 +138,10 @@ public class OrderReturnService {
             // Adjust seller's payout totals.
             sellerProfileService
                     .updateSellerTotalPayoutWithRefund(
-                            lockedItem
-                    );
+                    lockedItem,
+                    AuditSource.SCHEDULED_TASK,
+                    new AuditActor("SYSTEM", "SYSTEM")
+            );
 
             log.info(
                     "Admin refund processing completed for order item {}",
@@ -204,7 +200,11 @@ public class OrderReturnService {
             paymentRefundLedgerService.debitServiceChargeToSellerForBuyerRefund(lockedItem);
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
-            sellerProfileService.updateSellerTotalPayoutWithRefund(lockedItem);
+            sellerProfileService.updateSellerTotalPayoutWithRefund(
+                    lockedItem,
+                    AuditSource.SCHEDULED_TASK,
+                    new AuditActor("SYSTEM", "SYSTEM")
+            );
 
 
             log.info("Fulfillment System Success: Order Item #{} successfully refunded and archived.", orderItemId);
@@ -273,7 +273,9 @@ public class OrderReturnService {
             // Adjust seller's payout totals.
             sellerProfileService
                     .updateSellerTotalPayoutWithRefund(
-                            lockedItem
+                            lockedItem,
+                            AuditSource.SCHEDULED_TASK,
+                            new AuditActor("SYSTEM", "SYSTEM")
                     );
 
             log.info(
@@ -319,7 +321,11 @@ public class OrderReturnService {
            paymentRefundLedgerService.createBuyerRefund(lockedItem);
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
-            sellerProfileService.updateSellerTotalPayoutWithRefund(lockedItem);
+            sellerProfileService.updateSellerTotalPayoutWithRefund(
+                    lockedItem,
+                    AuditSource.SCHEDULED_TASK,
+                    new AuditActor(String.valueOf(authenticatedUser.getId()), "USER")
+            );
 
             //reverse service charge
             serviceChargeService.reverseCharge(lockedItem);

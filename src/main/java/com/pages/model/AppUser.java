@@ -79,10 +79,10 @@ public class AppUser extends LogEntity implements UserDetails {
     @OneToMany(mappedBy = "appUser",cascade = CascadeType.ALL)
     private List<RefreshToken> tokens = new ArrayList<>();
 
-public void addRole(AppUserRole role){
-    this.userRoles.add(role);
-    role.getAppUsers().add(this);
-}
+    public void addRole(AppUserRole role){
+        this.userRoles.add(role);
+        role.getAppUsers().add(this);
+    }
 
     public void removeRole(AppUserRole role){
         this.userRoles.remove(role);

@@ -1,9 +1,8 @@
 package com.pages.service;
 
-import com.pages.dto.CartItemDto;
-import com.pages.dto.CartResponse;
-import com.pages.dto.OrderDto;
-import com.pages.dto.OrderPageDto;
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
+import com.pages.dto.*;
 import com.pages.enums.*;
 import com.pages.model.*;
 import com.pages.repository.*;
@@ -47,9 +46,73 @@ public class ListingOrderService {
     private final PaymentRepo paymentRepo;
     private final OrderConfirmationExceptionRepo orderConfirmationExceptionRepo;
     private final OrderReturnService orderReturnService;
+    private final BusinessAuditService businessAuditService;
+
+    private static final AuditActor SYSTEM_AUDIT_ACTOR =
+            new AuditActor("SYSTEM", "SYSTEM");
 
 
+    private void recordOrderAudit(
+            ListingOrder order,
+            String eventType,
+            OrderStatus previousStatus,
+            OrderStatus newStatus,
+            AuditSource source,
+            String description,
+            Map<String, Object> metadata,
+            AuditActor actor
+    ) {
+        AuditEventCommand command = new AuditEventCommand(
+                "ORDER",
+                order.getId().toString(),
+                eventType,
+                previousStatus == null ? null : previousStatus.name(),
+                newStatus == null ? null : newStatus.name(),
+                source,
+                description,
+                metadata,
+                order.getOrderNumber(),
+                null,
+                null
+        );
 
+        if (actor == null) {
+            businessAuditService.record(command);
+        } else {
+            businessAuditService.record(command, actor);
+        }
+    }
+
+    private void recordOrderItemAudit(
+            ListingOrderItem item,
+            String eventType,
+            String previousValue,
+            String newValue,
+            AuditSource source,
+            String description,
+            Map<String, Object> metadata,
+            AuditActor actor
+    ) {
+        AuditEventCommand command = new AuditEventCommand(
+                "ORDER_ITEM",
+                item.getId().toString(),
+                eventType,
+                previousValue,
+                newValue,
+                source,
+                description,
+                metadata,
+                item.getListingOrder().getOrderNumber(),
+                null,
+                null
+        );
+
+        if (actor == null) {
+            businessAuditService.record(command);
+        } else {
+            businessAuditService.record(command, actor);
+        }
+    }
     private String getMessage(String code) {
         return messageSource.getMessage(
                 code,
@@ -206,7 +269,6 @@ public class ListingOrderService {
                    .serviceCharge(cartItem.getServiceCharge())
                    .sellerNameSnapshot(sellerName)
                    .shippingMethod(cart.getShippingMethod())
-                   .shippingCostPayer(inventoryItem.getShippingCostPayer().name())
                    .quantity(cartItem.getQuantity())
                    .productBrandSnapshot(
                            inventoryItem.getProductCatalog()
@@ -227,7 +289,26 @@ public class ListingOrderService {
            orderHeader.addItem(orderItem);
        }
 
-       return listingOrderRepo.save(orderHeader);
+       ListingOrder savedOrder = listingOrderRepo.save(orderHeader);
+
+       recordOrderAudit(
+               savedOrder,
+               "ORDER_CREATED",
+               null,
+               savedOrder.getOrderStatus(),
+               AuditSource.API,
+               "Buyer created a new order",
+               Map.of(
+                       "orderNumber", savedOrder.getOrderNumber(),
+                       "itemCount", savedOrder.getItems().size(),
+                       "orderTotal", savedOrder.getOrderTotal(),
+                       "currency", savedOrder.getCurrency()
+               ),
+               null
+       );
+
+
+       return savedOrder;
    }
 
     @Transactional
@@ -259,6 +340,9 @@ public class ListingOrderService {
             return false;
         }
 
+        ReceiptConfirmationStatus previousStatus =
+                orderItem.getReceiptConfirmationStatus();
+
         orderItem.setReceiptConfirmedAt(now);
         orderItem.setReceiptConfirmationTokenExpiresAt(now);
         orderItem.setReceiptConfirmationStatus(
@@ -266,6 +350,36 @@ public class ListingOrderService {
         );
 
         ListingOrderItem savedItem = listingOrderItemRepo.save(orderItem);
+
+
+        Map<String, Object> metadata = new HashMap<>();
+
+        metadata.put(
+                "orderNumber",
+                savedItem.getListingOrder().getOrderNumber()
+        );
+        metadata.put("orderItemId", savedItem.getId());
+        metadata.put("buyerId", savedItem.getListingOrder().getBuyer().getId());
+        metadata.put("receiptConfirmedAt", now.toString());
+        metadata.put("confirmationMethod", "TOKEN_LINK");
+
+        if (savedItem.getInventoryItem() != null) {
+            metadata.put("inventoryItemId", savedItem.getInventoryItem().getId());
+        }
+
+        recordOrderItemAudit(
+                savedItem,
+                "BUYER_RECEIPT_CONFIRMED",
+                previousStatus.name(),
+                ReceiptConfirmationStatus.CONFIRMED.name(),
+                AuditSource.API,
+                "Buyer confirmed receipt of the order item",
+                metadata,
+                new AuditActor(
+                        savedItem.getListingOrder().getBuyer().getId().toString(),
+                        "USER"
+                )
+        );
 
         payoutProcessingService.approvedPayout(savedItem);
 
@@ -279,7 +393,8 @@ public class ListingOrderService {
         List<ListingOrderItem> items =
                 listingOrderItemRepo.findAllUnconfirmedPaidItemsForUpdate(
                         Instant.now(),
-                        OrderItemStatus.PAID
+                        OrderItemStatus.PAID,
+                        ReceiptConfirmationStatus.PENDING
                 );
 
         if (items.isEmpty()) {
@@ -293,6 +408,9 @@ public class ListingOrderService {
             item.setReceiptConfirmationStatus(
                     ReceiptConfirmationStatus.CONFIRMED
             );
+            ReceiptConfirmationStatus previousStatus =
+                    item.getReceiptConfirmationStatus();
+
             item.setReceiptConfirmationTokenExpiresAt(now);
 
             //log automatic confirmation
@@ -300,11 +418,26 @@ public class ListingOrderService {
                     .confirmedAt(now)
                     .status("CONFIRMED")
                     .orderItemId(item.getId())
-                    .reason("Buyer did not confirm within the confirmation windown and did not file a complaint")
+                    .reason("Buyer did not confirm within the confirmation window and did not file a complaint")
                     .build();
             orderConfirmationExceptionRepo.save(orderConfirmationException);
 
-            listingOrderItemRepo.save(item);
+            ListingOrderItem savedItem = listingOrderItemRepo.save(item);
+            recordOrderItemAudit(
+                    savedItem,
+                    "BUYER_RECEIPT_AUTO_CONFIRMED",
+                    previousStatus.name(),
+                    ReceiptConfirmationStatus.CONFIRMED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Order item automatically confirmed after the buyer confirmation window expired",
+                    Map.of(
+                            "orderNumber", savedItem.getListingOrder().getOrderNumber(),
+                            "confirmationReason",
+                            "Buyer did not confirm within the confirmation window and did not file a complaint"
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
+
             payoutProcessingService.approvedPayout(item);
 
         }
@@ -330,10 +463,29 @@ public class ListingOrderService {
                 continue;
             }
 
+            OrderItemStatus previousItemStatus = item.getOrderItemStatus();
+            ShipmentStatus previousShipmentStatus = shipment.getShipmentStatus();
 
             // Cancel only the affected item.
             item.setOrderItemStatus(OrderItemStatus.CANCELLED);
             listingOrderItemRepo.save(item);
+
+            listingOrderItemRepo.save(item);
+
+            //audit
+            recordOrderItemAudit(
+                    item,
+                    "ORDER_ITEM_CANCELLED",
+                    previousItemStatus.name(),
+                    OrderItemStatus.CANCELLED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Order item cancelled because the seller did not confirm shipment",
+                    Map.of(
+                            "orderNumber", item.getListingOrder().getOrderNumber(),
+                            "reason", "SELLER_SHIPMENT_CONFIRMATION_EXPIRED"
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
 
             // Return inventory only if it is still marked SOLD.
             InventoryItem inventoryItem = item.getInventoryItem();
@@ -342,25 +494,42 @@ public class ListingOrderService {
                     && inventoryItem.getStatus() == InventoryStatus.SOLD) {
                 inventoryItem.setStatus(InventoryStatus.AVAILABLE);
                 inventoryItemRepo.save(inventoryItem);
+
+                //audit
+                recordOrderItemAudit(
+                        item,
+                        "ORDER_ITEM_INVENTORY_RELEASED",
+                        InventoryStatus.SOLD.name(),
+                        InventoryStatus.AVAILABLE.name(),
+                        AuditSource.SCHEDULED_TASK,
+                        "Inventory released after seller failed to confirm shipment",
+                        Map.of(
+                                "orderNumber", item.getListingOrder().getOrderNumber(),
+                                "inventoryItemId", inventoryItem.getId()
+                        ),
+                        SYSTEM_AUDIT_ACTOR
+                );
             }
 
             // Cancel the seller shipment.
             shipment.setShipmentStatus(ShipmentStatus.CANCELLED);
             sellerShipmentRepo.save(shipment);
 
-            // Record the actual reason for cancellation.
-            OrderConfirmationException exception =
-                    OrderConfirmationException.builder()
-                            .confirmedAt(now)
-                            .status("CANCELLED")
-                            .orderItemId(item.getId())
-                            .reason(
-                                    "Seller did not confirm the shipment "
-                                            + "within the required confirmation window"
-                            )
-                            .build();
+            //audit
+            sellerShipmentRepo.save(shipment);
 
-            orderConfirmationExceptionRepo.save(exception);
+            recordOrderItemAudit(
+                    item,
+                    "SELLER_SHIPMENT_CANCELLED",
+                    previousShipmentStatus.name(),
+                    ShipmentStatus.CANCELLED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Seller shipment cancelled because shipment confirmation expired",
+                    Map.of(
+                            "orderNumber", item.getListingOrder().getOrderNumber()
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
 
             ListingOrder order = item.getListingOrder();
 
@@ -369,8 +538,27 @@ public class ListingOrderService {
                     .allMatch(orderItem->orderItem.getOrderItemStatus().equals(OrderItemStatus.CANCELLED));
 
             if(isAllRefunded){
+                OrderStatus previousOrderStatus = order.getOrderStatus();
+
                 order.setOrderStatus(OrderStatus.CANCELLED);
-                listingOrderRepo.save(order);
+                ListingOrder savedOrder = listingOrderRepo.save(order);
+
+
+                recordOrderAudit(
+                        savedOrder,
+                        "ORDER_CANCELLED",
+                        previousOrderStatus,
+                        OrderStatus.CANCELLED,
+                        AuditSource.SCHEDULED_TASK,
+                        "Order cancelled because all order items were cancelled",
+                        Map.of(
+                                "orderNumber", savedOrder.getOrderNumber(),
+                                "reason", "ALL_ITEMS_CANCELLED"
+                        ),
+                        SYSTEM_AUDIT_ACTOR
+                );
+
+
             }
             // Refund the affected item or the full payment.
             paymentRepo.findByListingOrderIdAndStatus(
@@ -379,7 +567,142 @@ public class ListingOrderService {
                         payoutProcessingService
                                 .createRefundForUnconfirmedOrderItem(
                                         payment, item);
-                        sellerProfileService.updateSellerTotalPayoutWithRefund(item);
+                        sellerProfileService.updateSellerTotalPayoutWithRefund(
+                                item,
+                                AuditSource.SCHEDULED_TASK,
+                                new AuditActor("SYSTEM", "SYSTEM")
+                        );
+                    });
+        }
+    }
+
+
+    @Transactional
+    public void validateBuyerRejectedPersonalCollectionAndRefund() {
+
+
+        Instant now = Instant.now();
+
+        List<SellerShipment> unconfirmedShipments =
+                sellerShipmentRepo.findAllExpiredRejectedShipmentsForUpdate(now);
+
+
+        for (SellerShipment shipment : unconfirmedShipments) {
+            ListingOrderItem item = shipment.getListingOrderItem();
+
+            // Skip items already cancelled or otherwise processed.
+            if (item == null
+                    || item.getOrderItemStatus() != OrderItemStatus.PAID
+                    || shipment.getShipmentStatus() == ShipmentStatus.CANCELLED) {
+                continue;
+            }
+
+            OrderItemStatus previousItemStatus = item.getOrderItemStatus();
+            ShipmentStatus previousShipmentStatus = shipment.getShipmentStatus();
+
+
+            // Cancel only the affected item.
+            item.setOrderItemStatus(OrderItemStatus.CANCELLED);
+            listingOrderItemRepo.save(item);
+
+            //audit
+
+            recordOrderItemAudit(
+                    item,
+                    "ORDER_ITEM_CANCELLED",
+                    previousItemStatus.name(),
+                    OrderItemStatus.CANCELLED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Order item cancelled after buyer rejected personal collection",
+                    Map.of(
+                            "orderNumber", item.getListingOrder().getOrderNumber(),
+                            "reason", "BUYER_REJECTED_PERSONAL_COLLECTION"
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
+
+            // Return inventory only if it is still marked SOLD.
+            InventoryItem inventoryItem = item.getInventoryItem();
+
+            if (inventoryItem != null
+                    && inventoryItem.getStatus() == InventoryStatus.SOLD) {
+                inventoryItem.setStatus(InventoryStatus.AVAILABLE);
+                inventoryItemRepo.save(inventoryItem);
+
+                //audit
+                recordOrderItemAudit(
+                        item,
+                        "ORDER_ITEM_INVENTORY_RELEASED",
+                        InventoryStatus.SOLD.name(),
+                        InventoryStatus.AVAILABLE.name(),
+                        AuditSource.SCHEDULED_TASK,
+                        "Inventory released after buyer rejected personal collection",
+                        Map.of(
+                                "orderNumber", item.getListingOrder().getOrderNumber(),
+                                "inventoryItemId", inventoryItem.getId()
+                        ),
+                        SYSTEM_AUDIT_ACTOR
+                );
+            }
+
+            // Cancel the seller shipment.
+            shipment.setShipmentStatus(ShipmentStatus.CANCELLED);
+            sellerShipmentRepo.save(shipment);
+
+            //audit
+
+            recordOrderItemAudit(
+                    item,
+                    "SELLER_SHIPMENT_CANCELLED",
+                    previousShipmentStatus.name(),
+                    ShipmentStatus.CANCELLED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Shipment cancelled after buyer rejected personal collection",
+                    Map.of(
+                            "orderNumber", item.getListingOrder().getOrderNumber()
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
+
+
+            ListingOrder order = item.getListingOrder();
+
+
+            boolean isAllRefunded = order.getItems().stream()
+                    .allMatch(orderItem->orderItem.getOrderItemStatus().equals(OrderItemStatus.CANCELLED));
+
+            if(isAllRefunded){
+                OrderStatus previousOrderStatus = order.getOrderStatus();
+
+                order.setOrderStatus(OrderStatus.CANCELLED);
+                ListingOrder savedOrder = listingOrderRepo.save(order);
+
+                recordOrderAudit(
+                        savedOrder,
+                        "ORDER_CANCELLED",
+                        previousOrderStatus,
+                        OrderStatus.CANCELLED,
+                        AuditSource.SCHEDULED_TASK,
+                        "Order cancelled because all items were rejected and cancelled",
+                        Map.of(
+                                "orderNumber", savedOrder.getOrderNumber(),
+                                "reason", "ALL_ITEMS_CANCELLED"
+                        ),
+                        SYSTEM_AUDIT_ACTOR
+                );
+            }
+            // Refund the affected item or the full payment.
+            paymentRepo.findByListingOrderIdAndStatus(
+                            order.getId(), PaymentStatus.PAID)
+                    .ifPresent(payment -> {
+                        payoutProcessingService
+                                .createRefundForRejectedItemExcludingServiceCharge(
+                                        payment, item);
+                        sellerProfileService.updateSellerTotalPayoutWithRefund(
+                                item,
+                                AuditSource.SCHEDULED_TASK,
+                                new AuditActor("SYSTEM", "SYSTEM")
+                        );
                     });
         }
     }
@@ -392,6 +715,26 @@ public class ListingOrderService {
         orderItem.setOrderItemStatus(OrderItemStatus.RETURNED);
         listingOrderItemRepo.save(orderItem);
 
+        //previous state
+        OrderItemStatus previousItemStatus = orderItem.getOrderItemStatus();
+
+        orderItem.setOrderItemStatus(OrderItemStatus.RETURNED);
+        listingOrderItemRepo.save(orderItem);
+
+        recordOrderItemAudit(
+                orderItem,
+                "ORDER_ITEM_RETURNED",
+                previousItemStatus.name(),
+                OrderItemStatus.RETURNED.name(),
+                AuditSource.API,
+                "Buyer return processed for order item",
+                Map.of(
+                        "orderNumber", orderItem.getListingOrder().getOrderNumber(),
+                        "reason", "BUYER_RETURN"
+                ),
+                null
+        );
+
         // Return inventory only if it is still marked SOLD.
         InventoryItem inventoryItem = orderItem.getInventoryItem();
 
@@ -399,6 +742,21 @@ public class ListingOrderService {
                 && inventoryItem.getStatus() == InventoryStatus.SOLD) {
             inventoryItem.setStatus(InventoryStatus.AVAILABLE);
             inventoryItemRepo.save(inventoryItem);
+
+            //audit
+            recordOrderItemAudit(
+                    orderItem,
+                    "ORDER_ITEM_INVENTORY_RELEASED",
+                    InventoryStatus.SOLD.name(),
+                    InventoryStatus.AVAILABLE.name(),
+                    AuditSource.API,
+                    "Inventory released after order item return",
+                    Map.of(
+                            "orderNumber", orderItem.getListingOrder().getOrderNumber(),
+                            "inventoryItemId", inventoryItem.getId()
+                    ),
+                    null
+            );
         }
 
         ListingOrder order = orderItem.getListingOrder();
@@ -408,8 +766,24 @@ public class ListingOrderService {
                 .allMatch(item->orderItem.getOrderItemStatus().equals(OrderItemStatus.RETURNED));
 
         if(isAllRefunded){
+            OrderStatus previousOrderStatus = order.getOrderStatus();
+
             order.setOrderStatus(OrderStatus.REFUNDED);
-            listingOrderRepo.save(order);
+            ListingOrder savedOrder = listingOrderRepo.save(order);
+
+            recordOrderAudit(
+                    savedOrder,
+                    "ORDER_REFUNDED",
+                    previousOrderStatus,
+                    OrderStatus.REFUNDED,
+                    AuditSource.API,
+                    "All order items have been returned",
+                    Map.of(
+                            "orderNumber", savedOrder.getOrderNumber(),
+                            "reason", "ALL_ITEMS_RETURNED"
+                    ),
+                    null
+            );
         }
         // Refund the affected item or the full payment.
         paymentRepo.findByListingOrderIdAndStatus(
@@ -418,7 +792,11 @@ public class ListingOrderService {
                     payoutProcessingService
                             .createRefundForReturnedOrderItem(
                                     payment, orderItem);
-                    sellerProfileService.updateSellerTotalPayoutWithRefund(orderItem);
+                    sellerProfileService.updateSellerTotalPayoutWithRefund(
+                            orderItem,
+                            AuditSource.SCHEDULED_TASK,
+                            new AuditActor("SYSTEM", "SYSTEM")
+                    );
                 });
 
     }
@@ -437,6 +815,24 @@ public class ListingOrderService {
         item.setOrderItemStatus(OrderItemStatus.CANCELLED);
         listingOrderItemRepo.save(item);
 
+        item.setOrderItemStatus(OrderItemStatus.CANCELLED);
+        listingOrderItemRepo.save(item);
+        OrderItemStatus previousItemStatus = item.getOrderItemStatus();
+
+        recordOrderItemAudit(
+                item,
+                "ORDER_ITEM_CANCELLED",
+                previousItemStatus.name(),
+                OrderItemStatus.CANCELLED.name(),
+                AuditSource.SCHEDULED_TASK,
+                "Order item cancelled because seller did not confirm shipment",
+                Map.of(
+                        "orderNumber", item.getListingOrder().getOrderNumber(),
+                        "reason", "SELLER_SHIPMENT_CONFIRMATION_EXPIRED"
+                ),
+                SYSTEM_AUDIT_ACTOR
+        );
+
         // Return inventory only if it is still marked SOLD.
         InventoryItem inventoryItem = item.getInventoryItem();
 
@@ -444,6 +840,21 @@ public class ListingOrderService {
                 && inventoryItem.getStatus() == InventoryStatus.SOLD) {
             inventoryItem.setStatus(InventoryStatus.AVAILABLE);
             inventoryItemRepo.save(inventoryItem);
+
+            //audit
+            recordOrderItemAudit(
+                    item,
+                    "ORDER_ITEM_INVENTORY_RELEASED",
+                    InventoryStatus.SOLD.name(),
+                    InventoryStatus.AVAILABLE.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Inventory released after shipment cancellation",
+                    Map.of(
+                            "orderNumber", item.getListingOrder().getOrderNumber(),
+                            "inventoryItemId", inventoryItem.getId()
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
         }
         Instant now = Instant.now();
 
@@ -468,8 +879,24 @@ public class ListingOrderService {
                 .allMatch(orderItem->orderItem.getOrderItemStatus().equals(OrderItemStatus.CANCELLED));
 
         if(isAllRefunded){
+            OrderStatus previousOrderStatus = order.getOrderStatus();
+
             order.setOrderStatus(OrderStatus.CANCELLED);
-            listingOrderRepo.save(order);
+            ListingOrder savedOrder = listingOrderRepo.save(order);
+
+            recordOrderAudit(
+                    savedOrder,
+                    "ORDER_CANCELLED",
+                    previousOrderStatus,
+                    OrderStatus.CANCELLED,
+                    AuditSource.SCHEDULED_TASK,
+                    "Order cancelled because all order items were cancelled",
+                    Map.of(
+                            "orderNumber", savedOrder.getOrderNumber(),
+                            "reason", "ALL_ITEMS_CANCELLED"
+                    ),
+                    SYSTEM_AUDIT_ACTOR
+            );
         }
         // Refund the affected item or the full payment.
         paymentRepo.findByListingOrderIdAndStatus(
@@ -478,7 +905,11 @@ public class ListingOrderService {
                     payoutProcessingService
                             .createRefundForUnconfirmedOrderItem(
                                     payment, item);
-                    sellerProfileService.updateSellerTotalPayoutWithRefund(item);
+                    sellerProfileService.updateSellerTotalPayoutWithRefund(
+                            item,
+                            AuditSource.SCHEDULED_TASK,
+                            new AuditActor("SYSTEM", "SYSTEM")
+                    );
                 });
 
 
@@ -513,6 +944,8 @@ public class ListingOrderService {
             ListingOrder order = item.getListingOrder();
             InventoryItem inventoryItem = item.getInventoryItem();
 
+            OrderItemStatus previousItemStatus = item.getOrderItemStatus();
+
             List<Payment> payments =
                     paymentRepo.findByListingOrderId(order.getId());
 
@@ -538,6 +971,36 @@ public class ListingOrderService {
             }
 
             item.setOrderItemStatus(OrderItemStatus.CANCELLED);
+
+            //audit
+            Map<String, Object> cleanupMetadata = new HashMap<>();
+            cleanupMetadata.put("orderNumber", order.getOrderNumber());
+            cleanupMetadata.put("reason", "ABANDONED_OR_FULLY_REFUNDED_ORDER");
+            cleanupMetadata.put("inventoryItemId", inventoryItem.getId());
+
+            if (inventoryItem.getStatus() == InventoryStatus.RESERVED) {
+                cleanupMetadata.put("inventoryReleased", true);
+                cleanupMetadata.put("previousInventoryStatus", InventoryStatus.RESERVED.name());
+
+                inventoryItem.setStatus(InventoryStatus.AVAILABLE);
+                inventoryItem.setReservedBy(null);
+                inventoryItem.setReservedUntil(null);
+
+                cleanupMetadata.put("newInventoryStatus", InventoryStatus.AVAILABLE.name());
+            } else {
+                cleanupMetadata.put("inventoryReleased", false);
+            }
+
+            recordOrderItemAudit(
+                    item,
+                    "ABANDONED_ORDER_ITEM_CANCELLED",
+                    previousItemStatus.name(),
+                    OrderItemStatus.CANCELLED.name(),
+                    AuditSource.SCHEDULED_TASK,
+                    "Abandoned or fully refunded order item cancelled during cleanup",
+                    cleanupMetadata,
+                    SYSTEM_AUDIT_ACTOR
+            );
 
             // Release inventory for both refunded and abandoned orders.
             if (inventoryItem.getStatus() == InventoryStatus.RESERVED) {

@@ -4,15 +4,16 @@ import com.pages.enums.InventoryStatus;
 import com.pages.enums.OrderItemStatus;
 import com.pages.enums.OrderStatus;
 import com.pages.enums.ReceiptConfirmationStatus;
-import com.pages.model.ListingOrder;
 import com.pages.model.ListingOrderItem;
-import com.pages.model.ListingTransaction;
 import com.pages.model.SellerProfile;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.data.jpa.repository.*;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
@@ -36,15 +37,48 @@ public interface ListingOrderItemRepo extends JpaRepository<ListingOrderItem,Lon
     @Query("""
     SELECT i
     FROM ListingOrderItem i
-    WHERE i.receiptConfirmationStatus IS NULL
-      AND i.receiptConfirmationToken IS NOT NULL
+    WHERE i.receiptConfirmationStatus = :pendingStatus
       AND i.receiptConfirmationTokenExpiresAt IS NOT NULL
       AND i.receiptConfirmationTokenExpiresAt <= :now
       AND i.orderItemStatus = :paidStatus
+      AND EXISTS (
+          SELECT s
+          FROM SellerShipment s
+          WHERE s.listingOrderItem = i
+            AND s.shipmentStatus = com.pages.enums.ShipmentStatus.DELIVERED
+      )
     """)
     List<ListingOrderItem> findAllUnconfirmedPaidItemsForUpdate(
             @Param("now") Instant now,
-            @Param("paidStatus") OrderItemStatus paidStatus
+            @Param("paidStatus") OrderItemStatus paidStatus,
+            @Param("pendingStatus") ReceiptConfirmationStatus pendingStatus
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT i
+    FROM ListingOrderItem i
+    WHERE i.receiptConfirmationStatus = :pendingStatus
+      AND i.receiptConfirmationTokenExpiresAt IS NOT NULL
+      AND i.receiptConfirmationTokenExpiresAt <= :now
+      AND i.orderItemStatus = :paidStatus
+      AND EXISTS (
+          SELECT s
+          FROM SellerShipment s
+          WHERE s.listingOrderItem = i
+            AND s.shipmentStatus =
+                com.pages.enums.ShipmentStatus.REJECTED
+      )
+      AND NOT EXISTS (
+          SELECT d
+          FROM OrderDispute d
+          WHERE d.listingOrderItem = i
+      )
+    """)
+    List<ListingOrderItem> findAllExpiredRejectedItemsForRefund(
+            @Param("now") Instant now,
+            @Param("paidStatus") OrderItemStatus paidStatus,
+            @Param("pendingStatus") ReceiptConfirmationStatus pendingStatus
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

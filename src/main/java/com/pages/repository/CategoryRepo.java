@@ -1,7 +1,6 @@
 package com.pages.repository;
 
 import com.pages.model.Category;
-import com.pages.model.ListingOrderItem;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
@@ -16,7 +15,7 @@ public interface CategoryRepo extends  JpaRepository<Category,Long>, JpaSpecific
     Optional<Category> findByNameAndParentIsNull(String name);
     Optional<Category> findByName(String name);
     Optional<Category> findBySlug(String slug);
-    List<Category> findTop6ByParentIsNullAndIsActiveIsTrueOrderBySortOrder();
+    List<Category> findTop10ByParentIsNullAndIsActiveIsTrueOrderBySortOrder();
     List<Category> findTop8ByParentIsNullAndIsActiveIsTrueOrderBySortOrderAsc();
     List<Category> findAllByAndIsActiveIsTrue();
     boolean existsByNameIgnoreCaseAndParent(String name,Category parent);

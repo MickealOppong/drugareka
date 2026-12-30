@@ -18,8 +18,8 @@ public class OrderCleanupService {
 
 
     // Runs once every 5 minutes (300,000 milliseconds)
-   // @Scheduled(fixedDelay = 120_000)
-    @Scheduled(cron = "0 0 11,16 * * *", zone = "Europe/Warsaw")
+     @Scheduled(fixedDelay = 120_000)
+    //@Scheduled(cron = "0 0 11,16 * * *", zone = "Europe/Warsaw")
     @Transactional
     public void handleUnconfirmedPaidOrdersForPayout() {
 
@@ -37,7 +37,7 @@ public class OrderCleanupService {
 
 
     // Runs once every 5 minutes (300,000 milliseconds)
-   // @Scheduled(fixedDelay = 120_000)
+    // @Scheduled(fixedDelay = 120_000)
     @Primary
     @Scheduled(cron = "0 0 9,17 * * *", zone = "Europe/Warsaw")
     @Transactional
@@ -51,6 +51,26 @@ public class OrderCleanupService {
             log.info("Shipment confirmation scheduler finished");
         } catch (Exception e) {
             log.error("Shipment confirmation scheduler execution failed", e);
+        }
+
+    }
+
+
+    // Runs once every 5 minutes (300,000 milliseconds)
+    // @Scheduled(fixedDelay = 120_000)
+    @Primary
+    @Scheduled(cron = "0 0 9,17 * * *", zone = "Europe/Warsaw")
+    @Transactional
+    public void handleRejectedPersonalCollectionForRefund() {
+
+        log.info("Rejected personal collection cancellation started");
+
+        try {
+            //checks rejected collection without return dispute
+            listingOrderService.validateBuyerRejectedPersonalCollectionAndRefund();
+            log.info("Rejected personal collection cancellation finished");
+        } catch (Exception e) {
+            log.error("Reject personal collection cancellation scheduler execution failed", e);
         }
 
     }

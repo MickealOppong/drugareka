@@ -1,7 +1,10 @@
 package com.pages.service;
 
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
 import com.pages.config.PasswordConfig;
 import com.pages.dto.*;
+import com.pages.enums.AuditSource;
 import com.pages.enums.UserRole;
 import com.pages.exception.EntityNotFoundException;
 import com.pages.exception.InvalidOperationException;
@@ -15,6 +18,7 @@ import com.pages.repository.SellerProfileRepo;
 import com.pages.util.GlobalAddress;
 import com.pages.util.UtilService;
 import jakarta.transaction.Transactional;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
@@ -36,10 +40,7 @@ import org.springframework.util.StringUtils;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
-import java.util.Locale;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.pages.util.UtilService.formatRoleInput;
@@ -48,6 +49,7 @@ import static com.pages.util.UtilService.formatRoleInput;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class AppUserDetailsService implements UserDetailsService {
 
     @Autowired
@@ -61,41 +63,33 @@ public class AppUserDetailsService implements UserDetailsService {
     private final MessageSource messageSource;
     private final SellerProfileRepo sellerProfileRepo;
     private final VipMembershipService vipMembershipService;
+    private final BusinessAuditService businessAuditService;
 
-    public AppUserDetailsService(AppUserRepo appUserRepo, AppUserRoleRepo appUserRoleRepo, GlobalAddressRepo globalAddressRepo, EmailNotificationService emailNotificationService, MessageSource messageSource, SellerProfileRepo sellerProfileRepo, VipMembershipService vipMembershipService) {
-        this.appUserRepo = appUserRepo;
-        this.appUserRoleRepo = appUserRoleRepo;
 
-        this.globalAddressRepo = globalAddressRepo;
-        this.emailNotificationService = emailNotificationService;
-        this.messageSource = messageSource;
-        this.sellerProfileRepo = sellerProfileRepo;
-        this.vipMembershipService = vipMembershipService;
-    }
 
     public Long totalUsers(Instant date){
         return appUserRepo.countByCreatedAtBefore(date);
     }
 
     public ResponseDto<Object> resetPasswordRequest(String email){
-       AppUser appUser = appUserRepo.findByUsername(email.trim()).orElse(null);
-       if(appUser!=null){
+        AppUser appUser = appUserRepo.findByUsername(email.trim()).orElse(null);
+        if(appUser!=null){
 
-           String token = UtilService.generatePasswordResetToken();
-           appUser.setPasswordResetToken(token);
+            String token = UtilService.generatePasswordResetToken();
+            appUser.setPasswordResetToken(token);
 
-           //token expires period
-           Instant expiresAt = Instant.now().plus(24, ChronoUnit.HOURS);
-           appUser.setTokenExpiresAt(expiresAt);
-           appUserRepo.save(appUser);
+            //token expires period
+            Instant expiresAt = Instant.now().plus(24, ChronoUnit.HOURS);
+            appUser.setTokenExpiresAt(expiresAt);
+            appUserRepo.save(appUser);
 
-           emailNotificationService.sendPasswordResetEmail(email,token);
-           return ResponseDto.builder()
-                   .httpStatus(HttpStatus.OK.value())
-                   .message(messageSource.getMessage("api.appUser.password.reset",null,LocaleContextHolder.getLocale()))
-                   .data(true)
-                   .build();
-       }
+            emailNotificationService.sendPasswordResetEmail(email,token);
+            return ResponseDto.builder()
+                    .httpStatus(HttpStatus.OK.value())
+                    .message(messageSource.getMessage("api.appUser.password.reset",null,LocaleContextHolder.getLocale()))
+                    .data(true)
+                    .build();
+        }
         return ResponseDto.builder()
                 .httpStatus(HttpStatus.BAD_REQUEST.value())
                 .message(messageSource.getMessage("api.appUser.email.not_found",null, LocaleContextHolder.getLocale()))
@@ -129,6 +123,25 @@ public class AppUserDetailsService implements UserDetailsService {
             user.addRole(sellerRole);
             //save user
             appUserRepo.save(user);
+
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            user.getId().toString(),
+                            "USER_ROLE_ADDED",
+                            null,
+                            UserRole.ROLE_SELLER.name(),
+                            AuditSource.API,
+                            "Seller role added to user account",
+                            Map.of(
+                                    "userId", user.getId(),
+                                    "addedRole", UserRole.ROLE_SELLER.name()
+                            ),
+                            user.getId().toString(),
+                            null,
+                            null
+                    )
+            );
         }
 
 
@@ -149,13 +162,30 @@ public class AppUserDetailsService implements UserDetailsService {
 
         //log.info("{}",mediaToDelete);
         //delete profile media
-      // Media profileMedia = user.getMedia();
+        // Media profileMedia = user.getMedia();
 
         //delete all notifications
 
 
         appUserRepo.delete(user);
-
+        businessAuditService.record(
+                new AuditEventCommand(
+                        "USER",
+                        userId.toString(),
+                        "USER_ACCOUNT_DELETED",
+                        "ACTIVE",
+                        "DELETED",
+                        AuditSource.API,
+                        "User deleted their own account",
+                        Map.of(
+                                "userId", userId,
+                                "deletionType", "SELF_SERVICE"
+                        ),
+                        userId.toString(),
+                        null,
+                        null
+                )
+        );
 
         return ResponseDto.builder()
                 .httpStatus(HttpStatus.OK.value())
@@ -179,12 +209,33 @@ public class AppUserDetailsService implements UserDetailsService {
 
             //create user
             AppUser appUser = new AppUser(userRegistrationRequest.getFirstName(),userRegistrationRequest.getLastName(),userRegistrationRequest.getEmail()
-            ,passwordConfig.passwordEncoder().encode(userRegistrationRequest.getPassword()),userRegistrationRequest.getDob(),userRegistrationRequest.isTermsAccepted());
+                    ,passwordConfig.passwordEncoder().encode(userRegistrationRequest.getPassword()),userRegistrationRequest.getDob(),userRegistrationRequest.isTermsAccepted());
 
             //set user Role
             appUser.setUserRoles(Set.of(userRole));
             //persist user
             appUserRepo.save(appUser);
+
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "USER_REGISTERED",
+                            null,
+                            "REGISTERED",
+                            AuditSource.API,
+                            "New user account registered",
+                            Map.of(
+                                    "registrationType", "STANDARD",
+                                    "userId", appUser.getId()
+                            ),
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    ),
+                    new AuditActor(appUser.getId().toString(), "USER")
+            );
+
             return ResponseDto.builder()
                     .data(true)
                     .httpStatus(HttpStatus.OK.value())
@@ -235,6 +286,27 @@ public class AppUserDetailsService implements UserDetailsService {
             }
 
             vipMembershipService.findOrCreate(appUser);
+
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "VIP_MEMBERSHIP_REGISTERED",
+                            null,
+                            "ACTIVE",
+                            AuditSource.API,
+                            "Existing user registered for VIP membership",
+                            Map.of(
+                                    "registrationType", "VIP",
+                                    "userId", appUser.getId()
+                            ),
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    ),
+                    new AuditActor(appUser.getId().toString(), "USER")
+            );
+
             String vipEmail = appUser.getUsername();
             String name = appUser.getFirstName()+" "+appUser.getLastName();
             emailNotificationService.notifyVipRegistration(vipEmail, name);
@@ -260,36 +332,80 @@ public class AppUserDetailsService implements UserDetailsService {
 
         AppUser savedUser = appUserRepo.save(appUser);
 
+
         vipMembershipService.findOrCreate(savedUser);
+
+        businessAuditService.record(
+                new AuditEventCommand(
+                        "USER",
+                        savedUser.getId().toString(),
+                        "VIP_MEMBERSHIP_REGISTERED",
+                        null,
+                        "ACTIVE",
+                        AuditSource.API,
+                        "New user registered with VIP membership",
+                        Map.of(
+                                "registrationType", "VIP",
+                                "userId", savedUser.getId()
+                        ),
+                        savedUser.getId().toString(),
+                        null,
+                        null
+                ),
+                new AuditActor(savedUser.getId().toString(), "USER")
+        );
+
         String vipEmail = savedUser.getUsername();
         String name = savedUser.getFirstName()+" "+savedUser.getLastName();
         emailNotificationService.notifyVipRegistration(vipEmail, name);
         return savedUser;
     }
+
+
+
     @Transactional
     public void addUser(UserData request){
 
-            if(alreadyExist(request.getEmail().trim())){
-                throw new InvalidOperationException("Choose a different email");
-            }
+        if(alreadyExist(request.getEmail().trim())){
+            throw new InvalidOperationException("Choose a different email");
+        }
 
-            LocalDate dob = LocalDate.parse(request.getDob());
+        LocalDate dob = LocalDate.parse(request.getDob());
 
-            AppUser appUser = AppUser.builder()
-                    .firstName(request.getFirstName())
-                    .lastName(request.getLastName())
-                    .username(request.getEmail())
-                    .dateOfBirth(dob)
-                    .password(passwordConfig.passwordEncoder().encode("password"))
-                    .isTermsAccepted(true)
-                    .enabled(request.isActive())
-                    .accountNonExpired(true)
-                    .accountNonLocked(true)
-                    .credentialsNonExpired(true)
-                    .build();
+        AppUser appUser = AppUser.builder()
+                .firstName(request.getFirstName())
+                .lastName(request.getLastName())
+                .username(request.getEmail())
+                .dateOfBirth(dob)
+                .password(passwordConfig.passwordEncoder().encode("password"))
+                .isTermsAccepted(true)
+                .enabled(request.isActive())
+                .accountNonExpired(true)
+                .accountNonLocked(true)
+                .credentialsNonExpired(true)
+                .build();
 
-            appUserRoleRepo.findByRole(formatRoleInput(request.getRole())).ifPresent(role -> appUser.setUserRoles(Set.of(role)));
-            appUserRepo.save(appUser);
+        appUserRoleRepo.findByRole(formatRoleInput(request.getRole())).ifPresent(role -> appUser.setUserRoles(Set.of(role)));
+        appUserRepo.save(appUser);
+
+        businessAuditService.record(
+                new AuditEventCommand(
+                        "USER",
+                        appUser.getId().toString(),
+                        "USER_CREATED_BY_ADMIN",
+                        null,
+                        "CREATED",
+                        AuditSource.ADMIN,
+                        "User account created by administrator",
+                        Map.of(
+                                "userId", appUser.getId(),
+                                "enabled", appUser.isEnabled()
+                        ),
+                        appUser.getId().toString(),
+                        null,
+                        null
+                )
+        );
 
     }
 
@@ -300,12 +416,12 @@ public class AppUserDetailsService implements UserDetailsService {
 
     public List<UserDetailsDto> getNewUsersCreated(Instant previous,Instant current){
         return appUserRepo.findAllByCreatedAtBetween(previous,current).stream().map(user->{
-           return UserDetailsDto.builder()
-                   .firstName(user.getFirstName())
-                   .lastName(user.getLastName())
-                   .roles(user.getUserRoles().stream().map(AppUserRole::getRole).collect(Collectors.toSet()))
-                   .userId(user.getId())
-                   .email(user.getUsername())
+            return UserDetailsDto.builder()
+                    .firstName(user.getFirstName())
+                    .lastName(user.getLastName())
+                    .roles(user.getUserRoles().stream().map(AppUserRole::getRole).collect(Collectors.toSet()))
+                    .userId(user.getId())
+                    .email(user.getUsername())
                     .build();
         }).toList();
     }
@@ -324,7 +440,7 @@ public class AppUserDetailsService implements UserDetailsService {
                     .build();
         }
 
-       AppUser appUser= appUserRepo.findByUsername(jwt.getSubject())
+        AppUser appUser= appUserRepo.findByUsername(jwt.getSubject())
                 .orElseThrow(()->new UsernameNotFoundException("User does not exist"));
 
         //seller profile for id
@@ -334,7 +450,7 @@ public class AppUserDetailsService implements UserDetailsService {
         GlobalAddress address =globalAddressRepo.findByAppUserId(appUser.getId()).orElse(null);
         AddressResponse addressResponse=null;
         if(address!=null){
-          addressResponse=  AddressResponse.builder()
+            addressResponse=  AddressResponse.builder()
                     .contact(address.getContact())
                     .country(address.getCountry())
                     .city(address.getCity())
@@ -342,25 +458,25 @@ public class AppUserDetailsService implements UserDetailsService {
                     .street(address.getStreet())
                     .build();
         }
-       UserDetailsDto userDetailsDto = UserDetailsDto.builder()
-               .userId(appUser.getId())
-               .email(appUser.getUsername())
-               .firstName(appUser.getFirstName())
-               .sellerId(sellerProfileId)
-               .lastName(appUser.getLastName())
-               .address(addressResponse)
+        UserDetailsDto userDetailsDto = UserDetailsDto.builder()
+                .userId(appUser.getId())
+                .email(appUser.getUsername())
+                .firstName(appUser.getFirstName())
+                .sellerId(sellerProfileId)
+                .lastName(appUser.getLastName())
+                .address(addressResponse)
 
-               .roles(appUser.getUserRoles().stream().map(AppUserRole::getRole).collect(Collectors.toSet()))
-               .build();
-       return ResponseDto.builder()
-               .httpStatus(HttpStatus.OK.value())
-               .data(userDetailsDto)
-               .message("Success")
-               .build();
+                .roles(appUser.getUserRoles().stream().map(AppUserRole::getRole).collect(Collectors.toSet()))
+                .build();
+        return ResponseDto.builder()
+                .httpStatus(HttpStatus.OK.value())
+                .data(userDetailsDto)
+                .message("Success")
+                .build();
     }
 
     public boolean alreadyExist(String username){
-       return appUserRepo.findByUsername(username).isPresent();
+        return appUserRepo.findByUsername(username).isPresent();
     }
     public ListPageUsers allUsers(int page,int size){
 
@@ -374,11 +490,11 @@ public class AppUserDetailsService implements UserDetailsService {
 
             Long sellerProfileId = sellerProfileRepo.findByUserId(appUser.getId()).map(SellerProfile::getId).orElse(null);
 
-         return UserDetailsDto.builder()
+            return UserDetailsDto.builder()
                     .userId(appUser.getId())
                     .firstName(appUser.getFirstName())
                     .lastName(appUser.getLastName())
-                 .sellerId(sellerProfileId)
+                    .sellerId(sellerProfileId)
                     .email(appUser.getUsername())
                     .roles(appUser.getUserRoles().stream().map(AppUserRole::getRole).collect(Collectors.toSet()))
                     .build();
@@ -495,6 +611,27 @@ public class AppUserDetailsService implements UserDetailsService {
 
             appUserRepo.save(appUser);
 
+            Map<String, Object> profileAuditMetadata = new HashMap<>();
+            profileAuditMetadata.put("userId", appUser.getId());
+            profileAuditMetadata.put("profileUpdated", true);
+            profileAuditMetadata.put("addressUpdated", true);
+
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "USER_PROFILE_UPDATED",
+                            "EXISTING_PROFILE",
+                            "UPDATED",
+                            AuditSource.API,
+                            "User profile and address information updated",
+                            profileAuditMetadata,
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    )
+            );
+
             return ResponseDto.builder()
                     .data(true)
                     .message("User profile successfully updated and synced with payment provider.")
@@ -562,8 +699,8 @@ public class AppUserDetailsService implements UserDetailsService {
             }
 
             String newPassword = passwordDto
-                            .getNewPassword()
-                            .trim();
+                    .getNewPassword()
+                    .trim();
 
 
             /*
@@ -601,6 +738,22 @@ public class AppUserDetailsService implements UserDetailsService {
             appUser.setPassword(encodedPassword);
 
             appUserRepo.save(appUser);
+
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "USER_PASSWORD_CHANGED",
+                            "PREVIOUS_PASSWORD",
+                            "NEW_PASSWORD",
+                            AuditSource.API,
+                            "User changed account password",
+                            Map.of("userId", appUser.getId()),
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    )
+            );
 
             return ResponseDto.builder()
                     .data(true)
@@ -696,6 +849,23 @@ public class AppUserDetailsService implements UserDetailsService {
 
             appUserRepo.save(appUser);
 
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "USER_PASSWORD_RESET",
+                            "RESET_REQUIRED",
+                            "RESET_COMPLETED",
+                            AuditSource.API,
+                            "User successfully reset account password",
+                            Map.of("userId", appUser.getId()),
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    ),
+                    new AuditActor(appUser.getId().toString(), "USER")
+            );
+
             String successMsg = messageSource.getMessage("api.appUser.password.success", null, "Password reset successfully.", locale);
             return ResponseDto.builder()
                     .data(true)
@@ -716,6 +886,7 @@ public class AppUserDetailsService implements UserDetailsService {
 
 
 
+    @Transactional
     public ResponseDto<Object> deleteUserById(Long userId) {
 
         try {
@@ -747,6 +918,24 @@ public class AppUserDetailsService implements UserDetailsService {
             appUserRepo.delete(appUser);
             appUserRepo.flush();
 
+            businessAuditService.record(
+                    new AuditEventCommand(
+                            "USER",
+                            appUser.getId().toString(),
+                            "USER_ACCOUNT_DELETED",
+                            "ACTIVE",
+                            "DELETED",
+                            AuditSource.ADMIN,
+                            "User account deleted by administrator",
+                            Map.of(
+                                    "userId", appUser.getId(),
+                                    "deletionType", "ADMIN"
+                            ),
+                            appUser.getId().toString(),
+                            null,
+                            null
+                    )
+            );
             return ResponseDto.builder()
                     .httpStatus(HttpStatus.OK.value())
                     .message("User deleted successfully")

@@ -1,5 +1,8 @@
 package com.pages.service;
 
+import com.pages.audit.AuditActor;
+import com.pages.audit.BusinessAuditService;
+import com.pages.dto.AuditEventCommand;
 import com.pages.enums.*;
 import com.pages.exception.EntityNotFoundException;
 import com.pages.model.ListingOrderItem;
@@ -38,14 +41,49 @@ public class PayoutProcessingService {
     private final PayoutExceptionRepo payoutExceptionRepo;
     private final EmailNotificationService emailNotificationService;
     private final ServiceChargeService serviceChargeService;
+    private final BusinessAuditService businessAuditService;
 
 
+
+    private void recordPayoutAudit(
+            SellerPayout payout,
+            String eventType,
+            String previousStatus,
+            String newStatus,
+            String description,
+            Map<String, Object> metadata
+    ) {
+        AuditEventCommand command = new AuditEventCommand(
+                "SELLER_PAYOUT",
+                String.valueOf(payout.getId()),
+                eventType,
+                previousStatus,
+                newStatus,
+                AuditSource.SCHEDULED_TASK,
+                description,
+                metadata,
+                payout.getListingOrderItem() != null
+                        && payout.getListingOrderItem().getListingOrder() != null
+                        ? payout.getListingOrderItem().getListingOrder().getOrderNumber()
+                        : null,
+                null,
+                null
+        );
+
+        businessAuditService.record(
+                command,
+                new AuditActor("SYSTEM", "SYSTEM")
+        );
+    }
 
 
     @Transactional
-    public void createForReview(SellerPayout payout, PayoutExceptionReason reason,String msg) {
+    public void createForReview(
+            SellerPayout payout,
+            PayoutExceptionReason reason,
+            String msg
+    ) {
         try {
-
             PayoutException payoutException = PayoutException.builder()
                     .exceptionReason(reason)
                     .seller(payout.getSeller())
@@ -53,7 +91,28 @@ public class PayoutProcessingService {
                     .stripeMessages(msg)
                     .status(PayoutExceptionStatus.PENDING_REVIEW)
                     .build();
-            payoutExceptionRepo.save(payoutException);
+
+            PayoutException savedException =
+                    payoutExceptionRepo.save(payoutException);
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("payoutExceptionId", savedException.getId());
+            metadata.put("exceptionReason", reason.name());
+            metadata.put("exceptionStatus", PayoutExceptionStatus.PENDING_REVIEW.name());
+            metadata.put("description", msg);
+
+            if (payout.getSeller() != null) {
+                metadata.put("sellerId", payout.getSeller().getId());
+            }
+
+            recordPayoutAudit(
+                    payout,
+                    "PAYOUT_REVIEW_REQUIRED",
+                    payout.getStatus() != null ? payout.getStatus().name() : null,
+                    payout.getStatus() != null ? payout.getStatus().name() : null,
+                    "Payout requires manual review: " + reason.name(),
+                    metadata
+            );
 
         } catch (Exception e) {
             log.error(
@@ -64,6 +123,7 @@ public class PayoutProcessingService {
             throw e;
         }
     }
+
 
 
     /**
@@ -141,13 +201,42 @@ public class PayoutProcessingService {
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * Deducts the seller's proportional share of the Stripe processing fee
+     * before transferring the payout.
+     *
+     * @param stripeFee actual Stripe processing fee
+     * @param checkoutTotal total amount charged to the buyer
+     * @param sellerItemValue seller's gross payout before fee deduction
+     * @param shippingCost courier charge related to order
+     * @return seller's net payout after their share of the Stripe fee
+     */
+    private BigDecimal getSellerNetAmountAfterStripeFee(
+            BigDecimal stripeFee,
+            BigDecimal checkoutTotal,
+            BigDecimal sellerItemValue,
+            BigDecimal shippingCost) {
+
+        BigDecimal sellerStripeFeeShare = getSellerStripeFeeShare(
+                stripeFee,
+                checkoutTotal,
+                sellerItemValue,
+                shippingCost
+        );
+
+        return sellerItemValue
+                .subtract(sellerStripeFeeShare)
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+
     @Transactional
     public void confirmReceiptAndReleaseFunds() {
 
         List<SellerPayout> approvedPayouts =
                 sellerPayoutRepo.findByStatus(PayoutStatus.APPROVED);
 
-        log.info("approved payouts count:{}",approvedPayouts.size());
+        log.info("approved payouts count:{}", approvedPayouts.size());
 
         if (approvedPayouts.isEmpty()) {
             log.info("Payout engine: no approved payouts to process");
@@ -155,25 +244,45 @@ public class PayoutProcessingService {
         }
 
         for (SellerPayout candidate : approvedPayouts) {
+
             Long payoutId = candidate.getId();
 
             try {
-                // Atomically claim the payout in a separate transaction.
+
+                // Claim payout before processing.
                 SellerPayout payout = claimApprovedPayout(payoutId);
 
                 if (payout == null) {
-                    // Another worker may already have claimed it.
                     continue;
                 }
 
-                boolean isNotEligible =payout.getSeller().getStatus()==SellerStatus.BLOCKED
-                        || payout.getSeller().getStatus()==SellerStatus.SUSPENDED
-                        ||payout.getSeller().getStatus()==SellerStatus.PENDING;
+                // Check seller eligibility.
+                SellerStatus sellerStatus = payout.getSeller().getStatus();
 
-                if(isNotEligible){
+                boolean isNotEligible =
+                        sellerStatus == SellerStatus.BLOCKED
+                                || sellerStatus == SellerStatus.SUSPENDED
+                                || sellerStatus == SellerStatus.PENDING;
+
+                if (isNotEligible) {
+
+                    Map<String, Object> metadata = new HashMap<>();
+                    metadata.put("payoutId", payoutId);
+                    metadata.put("sellerId", payout.getSeller().getId());
+                    metadata.put("sellerStatus", sellerStatus.name());
+
+                    recordPayoutAudit(
+                            payout,
+                            "PAYOUT_PROCESSING_BLOCKED",
+                            PayoutStatus.PROCESSING.name(),
+                            PayoutStatus.PROCESSING.name(),
+                            "Payout processing blocked because the seller is not eligible",
+                            metadata
+                    );
+
+                    // Leave in PROCESSING until administrative review.
                     continue;
                 }
-
 
                 ListingOrderItem item = payout.getListingOrderItem();
 
@@ -188,61 +297,126 @@ public class PayoutProcessingService {
 
                 String chargeId = payment.getStripeChargeId();
 
+                if (chargeId == null ) {
 
-                if (chargeId == null || (!chargeId.startsWith("ch_") && !chargeId.startsWith("py_"))) {
-                    throw new IllegalStateException(
-                            "Valid Stripe Charge ID is missing for payout " + payoutId
+                    log.error(
+                            "Valid Stripe Charge ID is missing for payout: {}",
+                            payoutId
                     );
+
+                    Map<String, Object> metadata = new HashMap<>();
+                    metadata.put("payoutId", payoutId);
+                    metadata.put("reason", "STRIPE_CHARGE_ID_MISSING");
+
+                    recordPayoutAudit(
+                            payout,
+                            "PAYOUT_PROCESSING_BLOCKED",
+                            PayoutStatus.PROCESSING.name(),
+                            PayoutStatus.PROCESSING.name(),
+                            "Payout cannot proceed because the Stripe charge ID is missing or invalid",
+                            metadata
+                    );
+
+                    returnToApproved(payoutId);
+                    continue;
                 }
 
                 String accountId = item.getSeller().getStripeAccountId();
 
                 if (accountId == null || accountId.isBlank()) {
-                    String reason = "Seller has no Stripe Connect account for payout " + payoutId;
 
-                    createForReview(payout, PayoutExceptionReason.SELLER_ONBOARDING_INCOMPLETE,reason);
+                    Map<String, Object> metadata = new HashMap<>();
+                    metadata.put("payoutId", payoutId);
+                    metadata.put("sellerId", item.getSeller().getId());
+                    metadata.put("reason", "SELLER_STRIPE_ACCOUNT_MISSING");
+
+                    recordPayoutAudit(
+                            payout,
+                            "PAYOUT_REVIEW_REQUIRED",
+                            PayoutStatus.PROCESSING.name(),
+                            PayoutStatus.PROCESSING.name(),
+                            "Payout cannot proceed because the seller has no Stripe Connect account",
+                            metadata
+                    );
+
                     returnToApproved(payoutId);
                     continue;
                 }
 
-                // Kasoa bears the processing fee for successful sales.
+                // Seller receives their full agreed sale amount.
+                // No ordinary Stripe processing fee is deducted.
                 BigDecimal sellerNetPayout = item.getSellerPrice();
 
-                // Recover only outstanding debts belonging to this seller.
-                List<SellerPayout> outstandingChargeBacks = sellerPayoutRepo
-                        .findAllBySellerIdAndStatus(item.getSeller().getId(), PayoutStatus.CHARGE_BACK);
+                log.info(
+                        "Seller payout before eligible chargeback recovery: {}",
+                        sellerNetPayout
+                );
 
-                BigDecimal outStandingFeeToRecover = outstandingChargeBacks.stream()
+                // Recover only eligible order-cancellation chargebacks.
+                List<SellerPayout> chargeBackPayouts =
+                        sellerPayoutRepo.findAllByStatus(PayoutStatus.CHARGE_BACK);
+
+                BigDecimal outStandingFeeToRecover = chargeBackPayouts.stream()
                         .map(SellerPayout::getAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-                List<Long> chargeBackIds = outstandingChargeBacks.stream()
+                List<Long> chargeBackIds = chargeBackPayouts.stream()
                         .map(SellerPayout::getId)
                         .toList();
 
-                log.info("net payout :{} outstanding fee :{}",sellerNetPayout,outStandingFeeToRecover.negate());
+                log.info(
+                        "Seller payout: {} outstanding eligible chargeback recovery: {}",
+                        sellerNetPayout,
+                        outStandingFeeToRecover.negate()
+                );
 
-                long amountInGrosz = getAmountInGrosz(sellerNetPayout, outStandingFeeToRecover, payoutId);
+                long amountInGrosz = getAmountInGrosz(
+                        sellerNetPayout,
+                        outStandingFeeToRecover,
+                        payoutId
+                );
 
-                log.info("to pay seller after outstanding debt recovery (grosz):{} recovered debt (PLN):{}",amountInGrosz,outStandingFeeToRecover.negate());
+                log.info(
+                        "Final seller payout: {} grosz; eligible chargeback recovery: {}",
+                        amountInGrosz,
+                        outStandingFeeToRecover.negate()
+                );
+
                 long availableBalance = getAvailablePlnBalanceInGrosz();
 
                 if (availableBalance < amountInGrosz) {
+
                     log.warn(
                             "Insufficient Stripe PLN balance for payout # {}. Available: {} grosz, required: {} grosz",
                             payoutId,
                             availableBalance,
                             amountInGrosz
                     );
-                    createForReview(payout,PayoutExceptionReason.INSUFFICIENT_STRIPE_BALANCE,"Insufficient balance");
 
-                    // Revert the row status inside the inner atomic connection framework
+                    Map<String, Object> metadata = new HashMap<>();
+                    metadata.put("payoutId", payoutId);
+                    metadata.put("availableBalanceGrosz", availableBalance);
+                    metadata.put("requiredAmountGrosz", amountInGrosz);
+                    metadata.put("outstandingChargebackRecovery", outStandingFeeToRecover);
+                    metadata.put("chargeBackIds", chargeBackIds);
+                    metadata.put("reason", "INSUFFICIENT_STRIPE_BALANCE");
+
+                    recordPayoutAudit(
+                            payout,
+                            "PAYOUT_REVIEW_REQUIRED",
+                            PayoutStatus.PROCESSING.name(),
+                            PayoutStatus.PROCESSING.name(),
+                            "Payout could not proceed because the available Stripe balance was insufficient",
+                            metadata
+                    );
+
                     returnToApproved(payoutId);
-                    continue; // Safely skip to the next candidate item in the payout list
+                    continue;
                 }
-                Map<String,String> metaMap = new HashMap<>();
+
+                Map<String, String> metaMap = new HashMap<>();
                 metaMap.put("seller_payout_id", payoutId.toString());
-                metaMap.put("charge-back-ids",chargeBackIds.toString());
+                metaMap.put("charge-back-ids", chargeBackIds.toString());
 
                 String orderNumber = item.getListingOrder().getOrderNumber();
 
@@ -259,16 +433,32 @@ public class PayoutProcessingService {
                         .setIdempotencyKey("seller-payout-item-" + payoutId)
                         .build();
 
-                Transfer transfer = Transfer.create(params,options);
+                Transfer transfer = Transfer.create(params, options);
 
-                // Persist the terminal success token in a new, short database transaction.
+                // Persist successful transfer.
                 markTransferred(
                         payoutId,
                         transfer.getId()
                 );
 
                 String email = item.getSeller().getUser().getUsername();
-                emailNotificationService.sendTransferNotification(email,item.getSellerPrice(),orderNumber,transfer.getId(),outStandingFeeToRecover);
+
+                try {
+                    emailNotificationService.sendTransferNotification(
+                            email,
+                            item.getSellerPrice(),
+                            orderNumber,
+                            transfer.getId(),
+                            BigDecimal.ZERO
+                    );
+                } catch (Exception emailError) {
+
+                    log.error(
+                            "Payout transferred but notification email failed for payout {}: {}",
+                            payoutId,
+                            emailError.getMessage()
+                    );
+                }
 
                 log.info(
                         "Payout engine: payout {} transferred successfully; transferId={}",
@@ -277,37 +467,45 @@ public class PayoutProcessingService {
                 );
 
             } catch (Exception e) {
+
                 log.error(
                         "Payout engine: failed to process payout {} exception: {}",
                         payoutId,
-                        e.getMessage()
+                        e.getMessage(),
+                        e
                 );
 
-
-                // the committed database state back to APPROVED for automated retries.
                 try {
                     returnToApproved(payoutId);
-                    log.info("Payout engine: successfully rolled back database row status to APPROVED for ID: {}", payoutId);
-                } catch (Exception rollbackError) {
-                    log.error("Payout engine: critical failure attempting to return payout {} to APPROVED state: {}",
-                            payoutId, rollbackError.getMessage());
-                }
 
-                // Continue gracefully with other pending payouts in the loop iteration sequence
+                    log.info(
+                            "Payout engine: returned payout {} to APPROVED state for retry",
+                            payoutId
+                    );
+
+                } catch (Exception rollbackError) {
+
+                    log.error(
+                            "Payout engine: critical failure attempting to return payout {} to APPROVED state: {}",
+                            payoutId,
+                            rollbackError.getMessage(),
+                            rollbackError
+                    );
+                }
             }
         }
     }
 
     public static long getAmountInGrosz(BigDecimal sellerNetPayout, BigDecimal outStandingFeeToRecover, Long payoutId) {
-        BigDecimal sellerNetPayoutAfterDebtRecovery = sellerNetPayout.add(outStandingFeeToRecover);
+        BigDecimal sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders = sellerNetPayout.add(outStandingFeeToRecover);
 
-        if (sellerNetPayoutAfterDebtRecovery.signum() <= 0) {
+        if (sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders.signum() <= 0) {
             throw new IllegalStateException(
                     "Invalid payout amount for payout " + payoutId
             );
         }
 
-        return sellerNetPayoutAfterDebtRecovery
+        return sellerNetPayoutAfterDeductingStripeFeeOnCancelledOrders
                 .movePointRight(2)
                 .longValueExact();
     }
@@ -322,7 +520,7 @@ public class PayoutProcessingService {
                 .status(PayoutStatus.REFUND)
                 .build();
 
-        sellerPayoutRepo.save(payout);
+         sellerPayoutRepo.save(payout);
     }
 
     public   void createStripeFeeRefund(ListingOrderItem item,BigDecimal fee){
@@ -353,10 +551,15 @@ public class PayoutProcessingService {
 
 
     @Transactional
-    public void createRefundForUnconfirmedOrderItem(Payment payment,ListingOrderItem item){
 
+    public void createRefundForUnconfirmedOrderItem(
+            Payment payment,
+            ListingOrderItem item
+    ) {
 
-        BigDecimal amountToRefund = item.getSellerPrice().add(item.getShippingCost()).add(item.getServiceCharge());
+        BigDecimal amountToRefund = item.getSellerPrice()
+                .add(item.getShippingCost())
+                .add(item.getServiceCharge());
 
         Payment refund = Payment.builder()
                 .listingOrder(item.getListingOrder())
@@ -371,11 +574,36 @@ public class PayoutProcessingService {
 
         paymentRepo.save(refund);
 
+        businessAuditService.record(
+                new AuditEventCommand(
+                        "PAYMENT",
+                        refund.getId().toString(),
+                        "REFUND_REQUESTED",
+                        null,
+                        PaymentStatus.AWAITING_REFUND.name(),
+                        AuditSource.API,
+                        "Refund requested because seller did not confirm shipment",
+                        Map.of(
+                                "orderNumber", item.getListingOrder().getOrderNumber(),
+                                "orderItemId", item.getId(),
+                                "originalPaymentId", payment.getId(),
+                                "refundAmount", amountToRefund,
+                                "currency", "PLN",
+                                "provider", PaymentProvider.STRIPE.name(),
+                                "providerSessionId", payment.getProviderSessionId(),
+                                "paymentIntentId", payment.getStripePaymentIntentId(),
+                                "reason", "SELLER_SHIPMENT_CONFIRMATION_EXPIRED"
+                        ),
+                        item.getListingOrder().getOrderNumber(),
+                        null,
+                        null
+                )
+        );
+
         //adjust seller payout for refund
         createPayoutRefund(item);
 
         serviceChargeService.reverseCharge(item);
-
 
         //send email confirmation
         String email = item.getListingOrder().getBuyer().getUsername();
@@ -383,14 +611,89 @@ public class PayoutProcessingService {
         String orderNumber = item.getListingOrder().getOrderNumber();
         String itemName = item.getProductNameSnapshot();
 
-        emailNotificationService.sendOrderCancellationRefundEmailToBuyer(email,name,orderNumber,itemName,amountToRefund);
+        emailNotificationService.sendOrderCancellationRefundEmailToBuyer(
+                email,
+                name,
+                orderNumber,
+                itemName,
+                amountToRefund
+        );
+    }
+
+
+    @Transactional
+    public void createRefundForReturnedOrderItem(
+            Payment payment,
+            ListingOrderItem item
+    ) {
+
+        BigDecimal amountToRefund =
+                item.getSellerPrice().add(item.getServiceCharge());
+
+        Payment refund = Payment.builder()
+                .listingOrder(item.getListingOrder())
+                .status(PaymentStatus.AWAITING_REFUND)
+                .amount(amountToRefund.negate())
+                .currency("PLN")
+                .providerSessionId(payment.getProviderSessionId())
+                .stripePaymentIntentId(payment.getStripePaymentIntentId())
+                .orderNumber(item.getListingOrder().getOrderNumber())
+                .provider(PaymentProvider.STRIPE)
+                .build();
+
+        Payment savedRefund = paymentRepo.save(refund);
+
+        // Audit refund request. This is not a completed refund.
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("refundPaymentId", savedRefund.getId());
+        metadata.put("originalPaymentId", payment.getId());
+        metadata.put("orderItemId", item.getId());
+        metadata.put("orderNumber", item.getListingOrder().getOrderNumber());
+        metadata.put("buyerId", item.getListingOrder().getBuyer().getId());
+        metadata.put("refundAmount", amountToRefund);
+        metadata.put("currency", "PLN");
+        metadata.put("refundStatus", PaymentStatus.AWAITING_REFUND.name());
+        metadata.put("reason", "RETURNED_ORDER_ITEM");
+
+        AuditEventCommand auditCommand = new AuditEventCommand(
+                "PAYMENT",
+                String.valueOf(savedRefund.getId()),
+                "REFUND_REQUESTED",
+                null,
+                PaymentStatus.AWAITING_REFUND.name(),
+                AuditSource.API,
+                "Refund requested for returned order item",
+                metadata,
+                item.getListingOrder().getOrderNumber(),
+                "STRIPE",
+                null
+        );
+
+        businessAuditService.record(auditCommand);
+
+        // Adjust seller payout for refund.
+        createPayoutRefund(item);
+
+        // Send email confirmation.
+        String email = item.getListingOrder().getBuyer().getUsername();
+        String name = item.getListingOrder().getBuyer().getFirstName();
+        String orderNumber = item.getListingOrder().getOrderNumber();
+        String itemName = item.getProductNameSnapshot();
+
+        emailNotificationService.sendOrderCancellationRefundEmailToBuyer(
+                email,
+                name,
+                orderNumber,
+                itemName,
+                amountToRefund
+        );
     }
 
     @Transactional
-    public void createRefundForReturnedOrderItem(Payment payment,ListingOrderItem item){
+    public void createRefundForRejectedItemExcludingServiceCharge(Payment payment,ListingOrderItem item){
 
 
-        BigDecimal amountToRefund = item.getSellerPrice().add(item.getServiceCharge());
+        BigDecimal amountToRefund = item.getSellerPrice().add(item.getShippingCost());
 
         Payment refund = Payment.builder()
                 .listingOrder(item.getListingOrder())
@@ -550,13 +853,44 @@ public class PayoutProcessingService {
 
     }
     @Transactional
-    public void returnToApproved(Long payoutId){
-        SellerPayout payout = sellerPayoutRepo.findById(payoutId).orElse(null);
-        if(payout!=null){
-            payout.setStatus(PayoutStatus.APPROVED);
-            sellerPayoutRepo.save(payout);
+    public void returnToApproved(Long payoutId) {
+
+        SellerPayout payout = sellerPayoutRepo
+                .findByIdForUpdate(payoutId)
+                .orElse(null);
+
+        if (payout == null) {
+            return;
         }
 
+        // Never reset a completed Stripe transfer.
+        if (payout.getStatus() != PayoutStatus.PROCESSING) {
+            log.warn(
+                    "Payout {} was not returned to APPROVED because its current status is {}",
+                    payoutId,
+                    payout.getStatus()
+            );
+            return;
+        }
+
+        PayoutStatus previousStatus = payout.getStatus();
+
+        payout.setStatus(PayoutStatus.APPROVED);
+
+        SellerPayout savedPayout = sellerPayoutRepo.save(payout);
+
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("payoutId", payoutId);
+        metadata.put("retryEligible", true);
+
+        recordPayoutAudit(
+                savedPayout,
+                "PAYOUT_RETURNED_TO_APPROVED",
+                previousStatus.name(),
+                PayoutStatus.APPROVED.name(),
+                "Payout processing attempt failed; payout returned for retry",
+                metadata
+        );
     }
 
     @Transactional
@@ -572,13 +906,86 @@ public class PayoutProcessingService {
             return null;
         }
 
+        PayoutStatus previousStatus = payout.getStatus();
+
         payout.setStatus(PayoutStatus.PROCESSING);
 
-        sellerPayoutRepo.save(payout);
+        SellerPayout savedPayout = sellerPayoutRepo.save(payout);
 
-        return payout;
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("payoutId", payoutId);
+        metadata.put("sellerId", savedPayout.getSeller().getId());
+        metadata.put(
+                "orderItemId",
+                savedPayout.getListingOrderItem().getId()
+        );
+
+        recordPayoutAudit(
+                savedPayout,
+                "PAYOUT_PROCESSING_STARTED",
+                previousStatus.name(),
+                PayoutStatus.PROCESSING.name(),
+                "Payout claimed by the automated payout engine",
+                metadata
+        );
+
+        return savedPayout;
     }
 
+
+    @Transactional
+    public void markTransferred(Long payoutId, String transferId) {
+
+        SellerPayout payout = sellerPayoutRepo
+                .findByIdForUpdate(payoutId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Payout not found: " + payoutId
+                ));
+
+        if (payout.getStatus() == PayoutStatus.TRANSFERRED
+                && transferId.equals(payout.getTransferId())) {
+            return;
+        }
+
+        if (payout.getStatus() != PayoutStatus.PROCESSING) {
+            throw new IllegalStateException(
+                    "Payout is not processing: " + payoutId
+            );
+        }
+
+        PayoutStatus previousStatus = payout.getStatus();
+
+        payout.setTransferId(transferId);
+        payout.setStatus(PayoutStatus.TRANSFERRED);
+
+        SellerPayout savedPayout = sellerPayoutRepo.save(payout);
+
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("payoutId", payoutId);
+        metadata.put("stripeTransferId", transferId);
+        metadata.put("sellerId", savedPayout.getSeller().getId());
+        metadata.put(
+                "orderItemId",
+                savedPayout.getListingOrderItem().getId()
+        );
+        metadata.put(
+                "orderNumber",
+                savedPayout.getListingOrderItem()
+                        .getListingOrder()
+                        .getOrderNumber()
+        );
+        metadata.put("transferredAt", java.time.Instant.now().toString());
+
+        recordPayoutAudit(
+                savedPayout,
+                "PAYOUT_TRANSFERRED",
+                previousStatus.name(),
+                PayoutStatus.TRANSFERRED.name(),
+                "Stripe seller payout transfer successfully recorded",
+                metadata
+        );
+    }
+/*
     @Transactional
     public void approvedPayout(ListingOrderItem item) {
 
@@ -604,6 +1011,78 @@ public class PayoutProcessingService {
 
     }
 
+ */
+
+
+    public void approvedPayout(ListingOrderItem item) {
+
+        SellerPayout payout = sellerPayoutRepo
+                .findByListingOrderItemId(item.getId())
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Payout not found: " + item.getId()
+                ));
+
+        if (item.getOrderItemStatus() != OrderItemStatus.PAID
+                || item.getReceiptConfirmationStatus() != ReceiptConfirmationStatus.CONFIRMED) {
+            return;
+        }
+
+        if (payout.getStatus() == PayoutStatus.APPROVED
+                || payout.getStatus() == PayoutStatus.PROCESSING
+                || payout.getStatus() == PayoutStatus.TRANSFERRED) {
+            return;
+        }
+
+        PayoutStatus previousStatus = payout.getStatus();
+
+        payout.setStatus(PayoutStatus.APPROVED);
+
+        SellerPayout savedPayout = sellerPayoutRepo.save(payout);
+
+        Map<String, Object> metadata = new HashMap<>();
+
+        metadata.put("payoutId", savedPayout.getId());
+        metadata.put("orderItemId", item.getId());
+        metadata.put(
+                "orderNumber",
+                item.getListingOrder().getOrderNumber()
+        );
+        metadata.put(
+                "buyerId",
+                item.getListingOrder().getBuyer().getId()
+        );
+
+        if (savedPayout.getSeller() != null) {
+            metadata.put("sellerId", savedPayout.getSeller().getId());
+        }
+
+        metadata.put("orderItemStatus", item.getOrderItemStatus().name());
+        metadata.put(
+                "receiptConfirmationStatus",
+                item.getReceiptConfirmationStatus().name()
+        );
+
+        AuditEventCommand auditCommand = new AuditEventCommand(
+                "SELLER_PAYOUT",
+                String.valueOf(savedPayout.getId()),
+                "PAYOUT_APPROVED",
+                previousStatus.name(),
+                PayoutStatus.APPROVED.name(),
+                AuditSource.SYSTEM,
+                "Seller payout approved following buyer receipt confirmation",
+                metadata,
+                null,
+                null,
+                null
+        );
+
+        businessAuditService.record(
+                auditCommand,
+                new AuditActor("SYSTEM", "SYSTEM")
+        );
+    }
+
+/*
     @Transactional
     public void markTransferred(Long payoutId, String transferId) {
 
@@ -629,6 +1108,8 @@ public class PayoutProcessingService {
 
         sellerPayoutRepo.save(payout);
     }
+
+ */
 
     @Transactional
     public void markProcessing(Long payoutId, String transferId) {

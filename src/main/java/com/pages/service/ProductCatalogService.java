@@ -62,7 +62,7 @@ public class ProductCatalogService {
     }
 
 
-    public void save(ProductCatalog productCatalog){
-        productCatalogRepo.save(productCatalog);
+    public ProductCatalog save(ProductCatalog productCatalog){
+       return productCatalogRepo.save(productCatalog);
     }
 }

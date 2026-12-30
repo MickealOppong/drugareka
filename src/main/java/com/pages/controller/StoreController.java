@@ -91,8 +91,8 @@ public class StoreController {
     }
 
     @GetMapping("/top6-categories")
-    public List<CategoryResponse> top6StoreCategories(){
-        return categoryService.top6Categories();
+    public List<CategoryResponse> top10StoreCategories(){
+        return categoryService.top10Categories();
     }
     @GetMapping("/top12-categories")
     public List<CategoryResponse> top8StoreCategories(){

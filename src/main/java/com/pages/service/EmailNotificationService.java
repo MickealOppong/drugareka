@@ -20,6 +20,8 @@ import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.NumberFormat;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -85,7 +87,13 @@ public class EmailNotificationService {
 
     private enum Tone {
         NEUTRAL("#F7F7F4", "#E8EAE3", "#66704A"),
-        /** Anything the recipient must notice: deadlines, required actions, cancellations, failures. */
+
+        SUCCESS("#EAF7EE", "#B8DFC3", "#187A3D"),
+
+        /**
+         * Anything the recipient must notice:
+         * deadlines, required actions, cancellations, failures.
+         */
         ALERT("#FDF1EF", "#F0CFCA", "#B3261E");
 
         final String bg;
@@ -515,6 +523,216 @@ public class EmailNotificationService {
         }
     }
 
+    @Async
+    public void notifyVipRegistration(
+            String email,
+            String firstName
+    ) {
+
+        // =====================================================
+        // 1. PREPARE EMAIL CONTENT
+        // =====================================================
+
+        String safeFirstName = escapeHtml(
+                firstName == null || firstName.isBlank()
+                        ? ""
+                        : firstName.trim()
+        );
+
+        String subject =
+                "Witamy w Kasoa VIP – wystawimy produkty za Ciebie!";
+
+        String greeting = safeFirstName.isBlank()
+                ? "Dziękujemy za dołączenie do Kasoa VIP!"
+                : "Witaj, " + safeFirstName + "!";
+
+        // =====================================================
+        // 2. PRODUCT SUBMISSION INSTRUCTIONS
+        // =====================================================
+
+        String submissionInstructions = section(
+                "Co należy przesłać?",
+
+                p("• Zdjęcia przedstawiające rzeczywisty stan produktu.")
+
+                        + p("• Informacje o stanie produktu oraz "
+                        + "ewentualnych wadach i uszkodzeniach.")
+
+                        + p("• Wymiary i przybliżoną wagę produktu "
+                        + "(szczególnie w przypadku mebli "
+                        + "i produktów wielkogabarytowych).")
+
+                        + p("• Oczekiwaną cenę sprzedaży.")
+
+                        + p("• Najniższą akceptowalną cenę sprzedaży.")
+
+                        + muted(
+                        "Minimalna akceptowalna cena nie jest widoczna "
+                                + "dla kupujących i umożliwia automatyczną "
+                                + "obsługę ofert cenowych bez konieczności "
+                                + "prowadzenia negocjacji."
+                )
+
+                        + spacer(12)
+
+                        + p(strong("Resztą zajmiemy się za Ciebie!"))
+
+                        + p("Przygotujemy tytuł i opis produktu, "
+                        + "dobierzemy odpowiednią kategorię "
+                        + "oraz opublikujemy ogłoszenie na Kasoa.pl.")
+        );
+
+        // =====================================================
+        // 3. CONTACT INFORMATION
+        // =====================================================
+
+        String contactInformation = section(
+                "Gdzie przesłać materiały?",
+
+                p("Wyślij zdjęcia i informacje na adres:")
+
+                        + el(
+                        "div",
+                        "font-size:16px;line-height:24px;"
+                                + "font-weight:700;color:"
+                                + BRAND + ";",
+
+                        "<a href=\"mailto:kontakt@kasoa.pl\" "
+                                + "style=\"color:" + BRAND + ";\">"
+                                + "kontakt@kasoa.pl</a>"
+                )
+
+                        + muted(
+                        "Skorzystaj z adresu e-mail użytego "
+                                + "podczas rejestracji w Kasoa VIP."
+                )
+        );
+
+        // =====================================================
+        // 4. NEXT STEPS
+        // =====================================================
+
+        String nextSteps = section(
+                "Co dalej?",
+
+                p("Po otrzymaniu materiałów przygotujemy "
+                        + "i opublikujemy Twoje ogłoszenie.")
+
+                        + p("Jeżeli będziemy potrzebować dodatkowych "
+                        + "informacji, skontaktujemy się z Tobą.")
+
+                        + p("O publikacji ogłoszenia poinformujemy "
+                        + "Cię drogą mailową.")
+
+                        + p("Po publikacji samodzielnie zarządzasz "
+                        + "ofertą i odpowiadasz za realizację "
+                        + "zamówień.")
+        );
+
+        // =====================================================
+        // 5. BUILD EMAIL
+        // =====================================================
+
+        String html =
+                badge(
+                        "✓ KASOA VIP",
+                        Tone.NEUTRAL
+                )
+
+                        + h1("Witamy w Kasoa VIP!")
+
+                        + lead(greeting)
+
+                        + p("Nie musisz samodzielnie tworzyć ogłoszeń. "
+                        + "Wystarczy przesłać nam zdjęcia "
+                        + "i kilka podstawowych informacji "
+                        + "o produkcie.")
+
+                        + panel(
+                        Tone.NEUTRAL,
+
+                        label("Minimalna cena wystawienia")
+
+                                + el(
+                                "div",
+                                "font-size:18px;line-height:26px;"
+                                        + "font-weight:700;color:"
+                                        + BRAND + ";",
+                                "300 zł"
+                        )
+
+                                + divider()
+
+                                + label("Koszt usługi VIP")
+
+                                + el(
+                                "div",
+                                "font-size:18px;line-height:26px;"
+                                        + "font-weight:700;color:"
+                                        + BRAND + ";",
+                                "0 zł"
+                        )
+
+                                + muted(
+                                "Usługa Kasoa VIP jest bezpłatna "
+                                        + "w okresie pilotażowym."
+                        )
+                )
+
+                        + submissionInstructions
+
+                        + contactInformation
+
+                        + nextSteps
+
+                        + section(
+                        "Ważne informacje",
+
+                        muted(
+                                "Przesyłając materiały, potwierdzasz, "
+                                        + "że produkt należy do Ciebie, "
+                                        + "jest dostępny do sprzedaży, "
+                                        + "a przekazane zdjęcia i informacje "
+                                        + "są prawdziwe, aktualne i zgodne "
+                                        + "z rzeczywistym stanem produktu. "
+                                        + "Pamiętaj o ujawnieniu wszystkich "
+                                        + "znanych wad i uszkodzeń."
+                        )
+                )
+
+                        + spacer(24)
+
+                        + p(strong("Czekamy na Twoje pierwsze produkty!"))
+
+                        + el(
+                        "p",
+                        "margin:0;font-size:14px;line-height:22px;"
+                                + "color:" + BODY + ";",
+
+                        "Pozdrawiamy,<br>"
+                                + strong("Zespół Kasoa VIP")
+                                + "<br>www.kasoa.pl"
+                )
+
+                        + divider()
+
+                        + muted(
+                        "Kasoa.pl — prostszy sposób na kupowanie "
+                                + "i sprzedawanie.<br>"
+                                + "To automatyczne powiadomienie "
+                                + "potwierdzające rejestrację w Kasoa VIP."
+                );
+
+        // =====================================================
+        // 6. SEND EMAIL
+        // =====================================================
+
+        sendHtmlEmail(
+                email,
+                subject,
+                buildEmailLayout(html)
+        );
+    }
 
     // =====================================================================
     //  BUYER: ORDER PAID
@@ -601,6 +819,168 @@ public class EmailNotificationService {
                         + button(HOME_URL, "Sprawdź moje zamówienie →");
 
         sendHtmlEmail(buyerEmail, subject, buildEmailLayout(htmlContent));
+    }
+
+
+    @Async
+    public void sendPersonalCollectionConfirmedToBuyer(
+            String buyerEmail,
+            String buyerName,
+            String orderNumber,
+            String product,
+            Instant collectionConfirmedAt
+    ) {
+
+        String subject = "Odbiór osobisty potwierdzony – zamówienie #"
+                + orderNumber;
+
+        String safeBuyerName = escapeHtml(
+                buyerName != null && !buyerName.isBlank()
+                        ? buyerName
+                        : "Kliencie"
+        );
+
+        String safeOrderNumber = escapeHtml(orderNumber);
+        String safeProduct = escapeHtml(product);
+
+        Instant returnRequestDeadline = collectionConfirmedAt != null
+                ? collectionConfirmedAt.plus(24, ChronoUnit.HOURS)
+                : Instant.now().plus(24, ChronoUnit.HOURS);
+
+        String safeDeadline = escapeHtml(returnRequestDeadline.toString());
+
+        String ordersUrl = frontEndUrl.replaceAll("/+$", "")
+                + "/account/orders";
+
+        String htmlContent =
+
+                badge(
+                        "✓ Odbiór osobisty potwierdzony (Personal collection confirmed)",
+                        Tone.SUCCESS
+                )
+
+                        + h1(
+                        "Dziękujemy za odbiór, "
+                                + safeBuyerName + "!"
+                )
+
+                        + lead(
+                        "Odbiór Twojego zamówienia został pomyślnie potwierdzony. "
+                                + "Masz teraz 24 godziny na sprawdzenie produktu "
+                                + "i zgłoszenie ewentualnych problemów."
+                )
+
+                        + panel(
+                        Tone.SUCCESS,
+                        el(
+                                "div",
+                                "font-size:15px;line-height:23px;font-weight:700;color:"
+                                        + Tone.SUCCESS.fg + ";text-align:center;",
+                                "ODBIÓR ZAMÓWIENIA ZOSTAŁ POTWIERDZONY"
+                        )
+                                + el(
+                                "div",
+                                "margin-top:8px;font-size:13px;line-height:21px;"
+                                        + "text-align:center;color:" + BODY + ";",
+                                "Potwierdzenie odbioru zostało zapisane w systemie KASOA.PL."
+                        )
+                )
+
+                        + panel(
+                        Tone.ALERT,
+                        el(
+                                "div",
+                                "margin:0 0 8px;font-size:14px;line-height:21px;"
+                                        + "font-weight:700;color:" + Tone.ALERT.fg + ";",
+                                "⚠️ Masz 24 godziny na zgłoszenie problemu"
+                        )
+                                + el(
+                                "div",
+                                "font-size:13px;line-height:21px;color:" + BODY + ";",
+                                "Jeśli produkt jest uszkodzony, niezgodny z opisem "
+                                        + "lub występuje inny problem, złóż wniosek o zwrot "
+                                        + "w sekcji Moje zamówienia. "
+                                        + "Zrób to w ciągu 24 godzin od potwierdzenia odbioru."
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        label("Szczegóły zamówienia")
+                                + el(
+                                "div",
+                                "margin:0 0 4px;font-size:13px;color:" + MUTED + ";",
+                                "Numer zamówienia"
+                        )
+                                + el(
+                                "div",
+                                "margin:0 0 14px;font-family:" + MONO
+                                        + ";font-size:16px;line-height:24px;"
+                                        + "font-weight:700;color:" + INK + ";",
+                                "#" + safeOrderNumber
+                        )
+                                + el(
+                                "div",
+                                "margin:0 0 4px;font-size:13px;color:" + MUTED + ";",
+                                "Produkt"
+                        )
+                                + el(
+                                "div",
+                                "font-size:15px;line-height:22px;font-weight:700;"
+                                        + "color:" + INK + ";overflow-wrap:anywhere;",
+                                safeProduct
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        label("Termin zgłoszenia problemu")
+                                + el(
+                                "div",
+                                "font-size:14px;line-height:22px;font-weight:700;color:"
+                                        + INK + ";",
+                                safeDeadline
+                        )
+                                + el(
+                                "div",
+                                "margin-top:5px;font-size:12px;line-height:19px;color:"
+                                        + MUTED + ";",
+                                "Termin liczony jest od momentu potwierdzenia odbioru."
+                        )
+                )
+
+                        + section(
+                        "Jak zgłosić problem?",
+                        steps(
+                                "Przejdź do sekcji Moje zamówienia na KASOA.PL.",
+                                "Wybierz zamówienie, którego dotyczy problem.",
+                                "Kliknij opcję zgłoszenia zwrotu i opisz problem.",
+                                "Prześlij wniosek w ciągu 24 godzin od potwierdzenia odbioru."
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        el(
+                                "div",
+                                "font-size:13px;line-height:21px;color:" + BODY + ";",
+                                "Jeżeli w ciągu 24 godzin nie zostanie złożony wniosek "
+                                        + "o zwrot, sprzedawca będzie mógł otrzymać wypłatę "
+                                        + "za zamówienie, z uwzględnieniem ewentualnych "
+                                        + "innych blokad płatności."
+                        )
+                )
+
+                        + button(
+                        ordersUrl,
+                        "Zobacz moje zamówienia →"
+                );
+
+        sendHtmlEmail(
+                buyerEmail,
+                subject,
+                buildEmailLayout(htmlContent)
+        );
     }
 
     /**
@@ -718,6 +1098,167 @@ public class EmailNotificationService {
         sendHtmlEmail(buyerEmail, subject, buildEmailLayout(htmlContent));
     }
 
+
+
+    @Async
+    public void sendPersonalCollectionCodeToBuyer(
+            String buyerEmail,
+            String buyerName,
+            String orderNumber,
+            String product,
+            String code,
+            Instant expiresAt
+    ) {
+
+        String subject = "Kod potwierdzający odbiór osobisty – zamówienie #"
+                + orderNumber;
+
+        String safeBuyerName = escapeHtml(
+                buyerName != null && !buyerName.isBlank()
+                        ? buyerName
+                        : "Kliencie"
+        );
+
+        String safeOrderNumber = escapeHtml(orderNumber);
+        String safeProduct = escapeHtml(product);
+        String safeCode = escapeHtml(code);
+
+        String expiryText = expiresAt != null
+                ? expiresAt.toString()
+                : "";
+
+        String safeExpiry = escapeHtml(expiryText);
+
+        String htmlContent =
+                badge(
+                        "🔐 Kod potwierdzający odbiór osobisty (Personal collection verification)",
+                        Tone.NEUTRAL
+                )
+
+                        + h1(
+                        "Twój kod odbioru osobistego, "
+                                + safeBuyerName + "!"
+                )
+
+                        + lead(
+                        "Sprzedawca przekaże Ci zamówiony produkt osobiście. "
+                                + "Poniżej znajdziesz kod potrzebny do potwierdzenia "
+                                + "odbioru zakupionego produktu."
+                )
+
+                        + panel(
+                        Tone.SUCCESS,
+                        el(
+                                "div",
+                                "margin:0 0 8px;font-size:13px;line-height:20px;font-weight:700;color:"
+                                        + Tone.SUCCESS.fg + ";text-align:center;",
+                                "TWÓJ KOD POTWIERDZAJĄCY ODBIÓR"
+                        )
+                                + el(
+                                "div",
+                                "font-family:" + MONO
+                                        + ";font-size:34px;line-height:44px;"
+                                        + "font-weight:800;letter-spacing:8px;"
+                                        + "text-align:center;color:" + INK + ";",
+                                safeCode
+                        )
+                                + el(
+                                "div",
+                                "margin-top:8px;font-size:12px;line-height:19px;"
+                                        + "text-align:center;color:" + MUTED + ";",
+                                "Kod jest jednorazowy i przypisany do tego zamówienia."
+                        )
+                )
+
+                        + panel(
+                        Tone.ALERT,
+                        el(
+                                "div",
+                                "margin:0 0 6px;font-size:14px;line-height:21px;"
+                                        + "font-weight:700;color:" + Tone.ALERT.fg + ";",
+                                "⚠️ Ważne – chroń swój kod"
+                        )
+                                + el(
+                                "div",
+                                "font-size:13px;line-height:21px;color:" + BODY + ";",
+                                "Przekaż kod sprzedawcy dopiero po fizycznym "
+                                        + "otrzymaniu zakupionego produktu. "
+                                        + "Nie udostępniaj go wcześniej."
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        label("Szczegóły zamówienia")
+                                + el(
+                                "div",
+                                "margin:0 0 4px;font-size:13px;color:" + MUTED + ";",
+                                "Numer zamówienia"
+                        )
+                                + el(
+                                "div",
+                                "margin:0 0 14px;font-family:" + MONO
+                                        + ";font-size:16px;line-height:24px;"
+                                        + "font-weight:700;color:" + INK + ";",
+                                "#" + safeOrderNumber
+                        )
+                                + el(
+                                "div",
+                                "margin:0 0 4px;font-size:13px;color:" + MUTED + ";",
+                                "Produkt"
+                        )
+                                + el(
+                                "div",
+                                "font-size:15px;line-height:22px;font-weight:700;"
+                                        + "color:" + INK + ";overflow-wrap:anywhere;",
+                                safeProduct
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        label("Termin ważności kodu")
+                                + el(
+                                "div",
+                                "font-size:13px;line-height:21px;color:" + INK + ";",
+                                safeExpiry
+                        )
+                )
+
+                        + section(
+                        "Jak potwierdzić odbiór?",
+                        steps(
+                                "Spotkaj się ze sprzedawcą i odbierz zakupiony produkt.",
+                                "Po otrzymaniu produktu przekaż sprzedawcy powyższy kod.",
+                                "Sprzedawca wprowadzi kod w Kasoa.pl, aby potwierdzić "
+                                        + "przekazanie produktu.",
+                                "Po poprawnej weryfikacji otrzymasz potwierdzenie "
+                                        + "zakończenia odbioru."
+                        )
+                )
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        el(
+                                "div",
+                                "font-size:13px;line-height:21px;color:" + MUTED + ";",
+                                "Jeśli nie otrzymałeś produktu, nie przekazuj "
+                                        + "sprzedawcy kodu. W razie problemów skontaktuj "
+                                        + "się z obsługą Kasoa.pl."
+                        )
+                )
+
+                        + button(
+                        "https://www.kasoa.pl/account/orders",
+                        "Zobacz moje zamówienia →"
+                );
+
+        sendHtmlEmail(
+                buyerEmail,
+                subject,
+                buildEmailLayout(htmlContent)
+        );
+    }
 
     /**
      *  notification to seller to update shipping status once item handed to buyer for personal delivery
@@ -1533,12 +2074,12 @@ public class EmailNotificationService {
      * @param reason
      * @param orderNumber
      */
-
     @Async
     public void notifySellerOfBuyerReturnComplaint(
             String sellerEmail,
             String orderNumber,
-            String reason
+            String reason,
+            String comment
     ) {
 
         String safeOrderNumber = escapeHtml(
@@ -1547,9 +2088,7 @@ public class EmailNotificationService {
 
         // Translate complaint reason: Polish first, English in brackets.
         String reasonLabel = switch (
-                reason == null
-                        ? ""
-                        : reason.trim().toUpperCase(Locale.ROOT)
+                reason == null ? "" : reason.trim().toUpperCase(Locale.ROOT)
                 ) {
             case "DAMAGED_GOODS" ->
                     "Uszkodzony produkt (Damaged goods)";
@@ -1568,6 +2107,13 @@ public class EmailNotificationService {
         };
 
         String safeReason = escapeHtml(reasonLabel);
+
+        // Escape the buyer's comment to prevent HTML injection.
+        String safeComment = escapeHtml(
+                comment != null && !comment.isBlank()
+                        ? comment.trim()
+                        : "Kupujący nie dodał dodatkowego komentarza (No additional comment provided)"
+        );
 
         String complaintUrl = frontEndUrl + "/account/orders";
 
@@ -1594,15 +2140,23 @@ public class EmailNotificationService {
                                 + "reklamację lub ją odrzuć, podając uzasadnienie."
                 )
 
+                        // Order information.
                         + panel(
                         Tone.NEUTRAL,
                         label("Numer zamówienia (Order number)")
                                 + orderNumber(safeOrderNumber)
                 )
 
+                        // Buyer's selected complaint reason.
                         + quotePanel(
                         "Powód reklamacji (Complaint reason)",
                         safeReason
+                )
+
+                        // Additional information supplied by the buyer.
+                        + quotePanel(
+                        "Komentarz kupującego (Buyer's comment)",
+                        safeComment
                 )
 
                         + section(
@@ -1615,6 +2169,9 @@ public class EmailNotificationService {
                                 "Dokładnie sprawdź opis reklamacji "
                                         + "oraz zdjęcia załączone przez kupującego.",
 
+                                "Zapoznaj się z komentarzem kupującego "
+                                        + "i dodatkowymi informacjami dotyczącymi reklamacji.",
+
                                 "Zaakceptuj reklamację, jeśli uznajesz ją "
                                         + "za zasadną. Jeśli się nie zgadzasz, "
                                         + "odrzuć ją i podaj uzasadnienie. "
@@ -1625,6 +2182,7 @@ public class EmailNotificationService {
 
                         + spacer(24)
 
+                        // Explain what happens if the seller rejects the complaint.
                         + panel(
                         Tone.ALERT,
 
@@ -1685,7 +2243,6 @@ public class EmailNotificationService {
         );
     }
 
-
     /**
      * Notify buyer of seller response
      */
@@ -1702,7 +2259,7 @@ public class EmailNotificationService {
 
         if (!approved && !rejected) {
             throw new IllegalArgumentException(
-                    "Invalid seller decision: " + decision
+                    "Invalid decision: " + decision
             );
         }
 
@@ -1710,47 +2267,40 @@ public class EmailNotificationService {
                 ? "Uznano reklamację (Complaint approved)"
                 : "Odrzucono reklamację (Complaint rejected)";
 
-        String reasonLabel = switch (
-                reason == null ? "" : reason.trim().toUpperCase(Locale.ROOT)
-                ) {
-            case "DAMAGED_GOODS" ->
-                    "Uszkodzony produkt (Damaged goods)";
-            case "WRONG_ITEM" ->
-                    "Niewłaściwy produkt (Wrong item)";
-            case "NOT_AS_DESCRIBED" ->
-                    "Produkt niezgodny z opisem (Not as described)";
-            case "OTHER" ->
-                    "Inny powód (Other)";
-            default -> throw new IllegalArgumentException(
-                    "Unsupported complaint reason: " + reason
-            );
-        };
+        String comment = reason == null || reason.isBlank()
+                ? "Brak komentarza (No comment)"
+                : escapeHtml(reason.trim());
 
         String safeOrderNumber = escapeHtml(
                 orderNumber == null || orderNumber.isBlank()
-                        ? "-" : orderNumber
+                        ? "-"
+                        : orderNumber
         );
 
         String html =
                 h1("Aktualizacja dotycząca reklamacji (Complaint update)")
                         + lead(approved
-                        ? "Sprzedający uznał Twoją reklamację."
-                        : "Sprzedający odrzucił Twoją reklamację.")
+                        ? "Reklamacja została uznana."
+                        : "Reklamacja została odrzucona.")
 
                         + panel(Tone.NEUTRAL,
                         label("Numer zamówienia (Order number)")
                                 + orderNumber(safeOrderNumber)
                                 + divider()
-                                + label("Powód reklamacji (Complaint reason)")
-                                + el("div",
+                                + label("Komentarz (Comment)")
+                                + el(
+                                "div",
                                 "font-size:14px;line-height:23px;color:" + BODY + ";",
-                                escapeHtml(reasonLabel))
+                                comment
+                        )
                                 + divider()
-                                + label("Decyzja sprzedającego (Seller's decision)")
-                                + el("div",
+                                + label("Decyzja (Decision)")
+                                + el(
+                                "div",
                                 "font-size:15px;line-height:23px;font-weight:700;color:"
                                         + (rejected ? Tone.ALERT.fg : BODY) + ";",
-                                escapeHtml(decisionLabel))
+                                escapeHtml(decisionLabel)
+                        )
                 )
 
                         + (rejected
@@ -1763,7 +2313,7 @@ public class EmailNotificationService {
                 )
                         : section(
                         "Reklamacja uznana (Complaint approved)",
-                        p("Sprzedający zaakceptował Twoją reklamację.")
+                        p("Reklamacja została zaakceptowana.")
                                 + p("Informacje dotyczące dalszych kroków "
                                 + "otrzymasz w osobnej wiadomości.")
                 )
@@ -1771,9 +2321,11 @@ public class EmailNotificationService {
 
                         + spacer(24)
                         + p("Dziękujemy za cierpliwość.")
-                        + el("p",
+                        + el(
+                        "p",
                         "margin:0;font-size:14px;line-height:22px;color:" + BODY + ";",
-                        "Pozdrawiamy,<br>" + strong("Zespół Kasoa.pl"));
+                        "Pozdrawiamy,<br>" + strong("Zespół Kasoa.pl")
+                );
 
         String subject =
                 "Aktualizacja reklamacji (Complaint update) – zamówienie nr "
@@ -1781,6 +2333,7 @@ public class EmailNotificationService {
 
         sendHtmlEmail(email, subject, buildEmailLayout(html));
     }
+
 
 
 
@@ -1821,30 +2374,12 @@ public class EmailNotificationService {
         }
 
         // =====================================================
-        // 2. TRANSLATE COMPLAINT REASON
+        // 2. PREPARE ADMIN COMMENT
         // =====================================================
 
-        String reasonLabel = switch (
-                reason == null
-                        ? ""
-                        : reason.trim().toUpperCase(Locale.ROOT)
-                ) {
-            case "DAMAGED_GOODS" ->
-                    "Uszkodzony produkt (Damaged goods)";
-
-            case "WRONG_ITEM" ->
-                    "Niewłaściwy produkt (Wrong item)";
-
-            case "NOT_AS_DESCRIBED" ->
-                    "Produkt niezgodny z opisem (Not as described)";
-
-            case "OTHER" ->
-                    "Inny powód (Other)";
-
-            default -> throw new IllegalArgumentException(
-                    "Unsupported complaint reason: " + reason
-            );
-        };
+        String comment = reason == null || reason.isBlank()
+                ? "Brak komentarza (No comment)"
+                : escapeHtml(reason.trim());
 
         // =====================================================
         // 3. PREPARE EMAIL CONTENT
@@ -1857,7 +2392,7 @@ public class EmailNotificationService {
         );
 
         String decisionLabel = approved
-                ? "Reklamacja uzasadniona (Complaint justified)"
+                ? "Reklamacja uznana (Complaint approved)"
                 : notJustified
                 ? "Nieuzasadniona odmowa odbioru "
                 + "(Unjustified refusal of collection)"
@@ -1894,6 +2429,10 @@ public class EmailNotificationService {
                             + p("Jeżeli produkt został dostarczony kurierem "
                             + "i wymaga odesłania, otrzymasz osobne "
                             + "instrukcje dotyczące odbioru przesyłki.")
+
+                            + p("W przypadku odbioru osobistego skontaktuj się "
+                            + "ze sprzedającym, korzystając z danych kontaktowych "
+                            + "podanych przy odbiorze, aby uzgodnić zwrot produktu.")
 
                             + muted(
                             "Nie wysyłaj produktu samodzielnie, "
@@ -1975,12 +2514,12 @@ public class EmailNotificationService {
 
                                 + divider()
 
-                                + label("Powód reklamacji (Complaint reason)")
+                                + label("Komentarz (Comment)")
                                 + el(
                                 "div",
                                 "font-size:14px;line-height:23px;color:"
                                         + BODY + ";",
-                                escapeHtml(reasonLabel)
+                                comment
                         )
 
                                 + divider()
@@ -1993,9 +2532,7 @@ public class EmailNotificationService {
                                 "div",
                                 "font-size:15px;line-height:23px;"
                                         + "font-weight:700;color:"
-                                        + (approved
-                                        ? BRAND
-                                        : Tone.ALERT.fg)
+                                        + (approved ? BRAND : Tone.ALERT.fg)
                                         + ";",
                                 escapeHtml(decisionLabel)
                         )
@@ -2033,439 +2570,9 @@ public class EmailNotificationService {
         );
     }
 
-    @Async
-    public void sendSellerManagedShipmentInstructions(
-            String email,
-            String sellerName,
-            String orderNumber,
-            String product,
-            String buyerName,
-            String deliveryAddress
-    ) {
 
-        // =====================================================
-        // 1. PREPARE EMAIL CONTENT
-        // =====================================================
 
-        String safeSellerName = escapeHtml(
-                sellerName == null ? "" : sellerName.trim()
-        );
 
-        String safeOrderNumber = escapeHtml(
-                orderNumber == null ? "" : orderNumber
-        );
-
-        String safeProduct = escapeHtml(
-                product == null ? "" : product
-        );
-
-        String safeBuyerName = escapeHtml(
-                buyerName == null ? "" : buyerName
-        );
-
-        String safeDeliveryAddress = escapeHtml(
-                deliveryAddress == null ? "" : deliveryAddress
-        );
-
-        String shipmentUrl = frontEndUrl + "/account/shipments";
-
-        String subject =
-                "Kasoa.pl — Przygotuj produkt do wysyłki #"
-                        + orderNumber;
-
-        String greeting = safeSellerName.isBlank()
-                ? "Dziękujemy za potwierdzenie dostępności produktu!"
-                : "Witaj, " + safeSellerName + "!";
-
-        // =====================================================
-        // 2. ORDER INFORMATION
-        // =====================================================
-
-        String orderInformation = panel(
-                Tone.NEUTRAL,
-
-                label("Numer zamówienia")
-
-                        + el(
-                        "div",
-                        "font-size:18px;line-height:26px;"
-                                + "font-weight:700;color:"
-                                + BRAND + ";",
-                        safeOrderNumber
-                )
-
-                        + divider()
-
-                        + label("Produkt")
-
-                        + p(strong(safeProduct))
-        );
-
-        // =====================================================
-        // 3. BUYER DELIVERY INFORMATION
-        // =====================================================
-
-        String deliveryInformation = section(
-                "Dane do wysyłki",
-
-                panel(
-                        Tone.NEUTRAL,
-
-                        label("Odbiorca")
-
-                                + p(strong(safeBuyerName))
-
-                                + divider()
-
-                                + label("Adres dostawy i dane kontaktowe")
-
-                                + p(safeDeliveryAddress)
-                )
-
-                        + muted(
-                        "Dane odbiorcy zostały udostępnione "
-                                + "wyłącznie w celu realizacji "
-                                + "wysyłki zamówienia."
-                )
-        );
-
-        // =====================================================
-        // 4. SHIPMENT INSTRUCTIONS
-        // =====================================================
-
-        String shipmentInstructions = section(
-                "Co należy teraz zrobić?",
-
-                p("1. Przygotuj i odpowiednio zabezpiecz "
-                        + "produkt do wysyłki.")
-
-                        + p("2. Wyślij produkt na podany "
-                        + "adres dostawy.")
-
-                        + p("3. Po nadaniu przesyłki zaloguj się "
-                        + "na swoje konto na Kasoa.pl "
-                        + "i przejdź do zakładki „Przesyłki”.")
-
-                        + p("4. Wybierz odpowiednią przesyłkę "
-                        + "i uzupełnij następujące informacje:")
-
-                        + p("• Nazwa przewoźnika.")
-
-                        + p("• Numer śledzenia przesyłki.")
-
-                        + p("• Status przesyłki – Wysłano.")
-
-                        + spacer(12)
-
-                        + p(strong(
-                        "Pamiętaj o aktualizowaniu statusu przesyłki!"
-                ))
-
-                        + p("Aktualizuj status przesyłki "
-                        + "zgodnie z rzeczywistym przebiegiem dostawy.")
-        );
-
-        // =====================================================
-        // 5. SHIPMENT MANAGEMENT
-        // =====================================================
-
-        String shipmentManagement = section(
-                "Zarządzaj przesyłką",
-
-                p("Dane przewoźnika, numer śledzenia "
-                        + "oraz status przesyłki możesz aktualizować "
-                        + "w zakładce „Przesyłki” "
-                        + "na swoim koncie na Kasoa.pl.")
-
-                        + el(
-                        "div",
-                        "font-size:16px;line-height:24px;"
-                                + "font-weight:700;color:"
-                                + BRAND + ";",
-
-                        "<a href=\"" + shipmentUrl + "\" "
-                                + "style=\"color:" + BRAND + ";\">"
-                                + "Przejdź do przesyłek</a>"
-                )
-
-                        + muted(
-                        "Aktualne informacje o przesyłce "
-                                + "umożliwiają kupującemu "
-                                + "śledzenie dostawy produktu."
-                )
-        );
-
-        // =====================================================
-        // 6. BUILD EMAIL
-        // =====================================================
-
-        String html =
-                badge(
-                        "Wymagana akcja",
-                        Tone.ALERT
-                )
-
-                        + h1("Przygotuj produkt do wysyłki")
-
-                        + lead(greeting)
-
-                        + p("Dostępność produktu została potwierdzona. "
-                        + "Możesz teraz przystąpić "
-                        + "do realizacji wysyłki.")
-
-                        + orderInformation
-
-                        + deliveryInformation
-
-                        + shipmentInstructions
-
-                        + shipmentManagement
-
-                        + spacer(24)
-
-                        + el(
-                        "p",
-                        "margin:0;font-size:14px;line-height:22px;"
-                                + "color:" + BODY + ";",
-
-                        "Pozdrawiamy,<br>"
-                                + strong("Zespół Kasoa.pl")
-                                + "<br>www.kasoa.pl"
-                )
-
-                        + divider()
-
-                        + muted(
-                        "Kasoa.pl — prostszy sposób na kupowanie "
-                                + "i sprzedawanie.<br>"
-                                + "To automatyczne powiadomienie "
-                                + "dotyczące realizacji przesyłki."
-                );
-
-        // =====================================================
-        // 7. SEND EMAIL
-        // =====================================================
-
-        sendHtmlEmail(
-                email,
-                subject,
-                buildEmailLayout(html)
-        );
-    }
-
-/*
-  * VIP ENROLMENT NOTIFICATION
- */
-@Async
-public void notifyVipRegistration(
-        String email,
-        String firstName
-) {
-
-    // =====================================================
-    // 1. PREPARE EMAIL CONTENT
-    // =====================================================
-
-    String safeFirstName = escapeHtml(
-            firstName == null || firstName.isBlank()
-                    ? ""
-                    : firstName.trim()
-    );
-
-    String subject =
-            "Witamy w Kasoa VIP – wystawimy produkty za Ciebie!";
-
-    String greeting = safeFirstName.isBlank()
-            ? "Dziękujemy za dołączenie do Kasoa VIP!"
-            : "Witaj, " + safeFirstName + "!";
-
-    // =====================================================
-    // 2. PRODUCT SUBMISSION INSTRUCTIONS
-    // =====================================================
-
-    String submissionInstructions = section(
-            "Co należy przesłać?",
-
-            p("• Zdjęcia przedstawiające rzeczywisty stan produktu.")
-
-                    + p("• Informacje o stanie produktu oraz "
-                    + "ewentualnych wadach i uszkodzeniach.")
-
-                    + p("• Wymiary i przybliżoną wagę produktu "
-                    + "(szczególnie w przypadku mebli "
-                    + "i produktów wielkogabarytowych).")
-
-                    + p("• Oczekiwaną cenę sprzedaży.")
-
-                    + p("• Najniższą akceptowalną cenę sprzedaży.")
-
-                    + muted(
-                    "Minimalna akceptowalna cena nie jest widoczna "
-                            + "dla kupujących i umożliwia automatyczną "
-                            + "obsługę ofert cenowych bez konieczności "
-                            + "prowadzenia negocjacji."
-            )
-
-                    + spacer(12)
-
-                    + p(strong("Resztą zajmiemy się za Ciebie!"))
-
-                    + p("Przygotujemy tytuł i opis produktu, "
-                    + "dobierzemy odpowiednią kategorię "
-                    + "oraz opublikujemy ogłoszenie na Kasoa.pl.")
-    );
-
-    // =====================================================
-    // 3. CONTACT INFORMATION
-    // =====================================================
-
-    String contactInformation = section(
-            "Gdzie przesłać materiały?",
-
-            p("Wyślij zdjęcia i informacje na adres:")
-
-                    + el(
-                    "div",
-                    "font-size:16px;line-height:24px;"
-                            + "font-weight:700;color:"
-                            + BRAND + ";",
-
-                    "<a href=\"mailto:kontakt@kasoa.pl\" "
-                            + "style=\"color:" + BRAND + ";\">"
-                            + "kontakt@kasoa.pl</a>"
-            )
-
-                    + muted(
-                    "Skorzystaj z adresu e-mail użytego "
-                            + "podczas rejestracji w Kasoa VIP."
-            )
-    );
-
-    // =====================================================
-    // 4. NEXT STEPS
-    // =====================================================
-
-    String nextSteps = section(
-            "Co dalej?",
-
-            p("Po otrzymaniu materiałów przygotujemy "
-                    + "i opublikujemy Twoje ogłoszenie.")
-
-                    + p("Jeżeli będziemy potrzebować dodatkowych "
-                    + "informacji, skontaktujemy się z Tobą.")
-
-                    + p("O publikacji ogłoszenia poinformujemy "
-                    + "Cię drogą mailową.")
-
-                    + p("Po publikacji samodzielnie zarządzasz "
-                    + "ofertą i odpowiadasz za realizację "
-                    + "zamówień.")
-    );
-
-    // =====================================================
-    // 5. BUILD EMAIL
-    // =====================================================
-
-    String html =
-            badge(
-                    "✓ KASOA VIP",
-                    Tone.NEUTRAL
-            )
-
-                    + h1("Witamy w Kasoa VIP!")
-
-                    + lead(greeting)
-
-                    + p("Nie musisz samodzielnie tworzyć ogłoszeń. "
-                    + "Wystarczy przesłać nam zdjęcia "
-                    + "i kilka podstawowych informacji "
-                    + "o produkcie.")
-
-                    + panel(
-                    Tone.NEUTRAL,
-
-                    label("Minimalna cena wystawienia")
-
-                            + el(
-                            "div",
-                            "font-size:18px;line-height:26px;"
-                                    + "font-weight:700;color:"
-                                    + BRAND + ";",
-                            "300 zł"
-                    )
-
-                            + divider()
-
-                            + label("Koszt usługi VIP")
-
-                            + el(
-                            "div",
-                            "font-size:18px;line-height:26px;"
-                                    + "font-weight:700;color:"
-                                    + BRAND + ";",
-                            "0 zł"
-                    )
-
-                            + muted(
-                            "Usługa Kasoa VIP jest bezpłatna "
-                                    + "w okresie pilotażowym."
-                    )
-            )
-
-                    + submissionInstructions
-
-                    + contactInformation
-
-                    + nextSteps
-
-                    + section(
-                    "Ważne informacje",
-
-                    muted(
-                            "Przesyłając materiały, potwierdzasz, "
-                                    + "że produkt należy do Ciebie, "
-                                    + "jest dostępny do sprzedaży, "
-                                    + "a przekazane zdjęcia i informacje "
-                                    + "są prawdziwe, aktualne i zgodne "
-                                    + "z rzeczywistym stanem produktu. "
-                                    + "Pamiętaj o ujawnieniu wszystkich "
-                                    + "znanych wad i uszkodzeń."
-                    )
-            )
-
-                    + spacer(24)
-
-                    + p(strong("Czekamy na Twoje pierwsze produkty!"))
-
-                    + el(
-                    "p",
-                    "margin:0;font-size:14px;line-height:22px;"
-                            + "color:" + BODY + ";",
-
-                    "Pozdrawiamy,<br>"
-                            + strong("Zespół Kasoa VIP")
-                            + "<br>www.kasoa.pl"
-            )
-
-                    + divider()
-
-                    + muted(
-                    "Kasoa.pl — prostszy sposób na kupowanie "
-                            + "i sprzedawanie.<br>"
-                            + "To automatyczne powiadomienie "
-                            + "potwierdzające rejestrację w Kasoa VIP."
-            );
-
-    // =====================================================
-    // 6. SEND EMAIL
-    // =====================================================
-
-    sendHtmlEmail(
-            email,
-            subject,
-            buildEmailLayout(html)
-    );
-}
 
 
     /**
@@ -3216,73 +3323,6 @@ public void notifyVipRegistration(
     }
 
 
-    /**
-     * Legacy variant kept for existing callers. Note: despite the name it addresses
-     * the buyer and uses the return confirmation URL, exactly as before.
-     */
-    @Async
-    public void sendShipmentStatusToSeller(
-            String buyerEmail,
-            String buyerName,
-            String orderNumber,
-            String productName,
-            String shipmentStatus,
-            String trackingNumber,
-            String shippingMethod,
-            String receiptConfirmationToken
-    ) {
-
-        // Normalize shipment status
-        String normalizedStatus = shipmentStatus == null
-                ? ""
-                : shipmentStatus.trim().toUpperCase(Locale.ROOT);
-
-        // Polish first, English in brackets
-        String formattedStatus = switch (normalizedStatus) {
-            case "SHIPPED" ->
-                    "Wysłano (Shipped)";
-
-            case "DELIVERED" ->
-                    "Dostarczono (Delivered)";
-
-            case "RETURNED" ->
-                    "Zwrócono (Returned)";
-
-            default ->
-                    "Nieznany status (Unknown status)";
-        };
-
-        // Preserve existing subject generation
-        String subject = shipmentSubject(
-                shipmentStatus,
-                orderNumber
-        );
-
-        // Build email using the translated status
-        String html = buildShipmentStatusHtml(
-                escapeHtml(buyerName),
-                escapeHtml(formattedStatus),
-                escapeHtml(orderNumber),
-                escapeHtml(productName),
-                escapeHtml(trackingNumber),
-                escapeHtml(shippingMethod),
-                legacyReceiptCard(
-                        shipmentStatus,
-                        returnConfirmationUrl,
-                        receiptConfirmationToken
-                ),
-                escapeHtml(getNextStepText(shipmentStatus))
-        );
-
-        // Send using the standard Kasoa email layout
-        sendHtmlEmail(
-                buyerEmail,
-                subject,
-                buildEmailLayout(html)
-        );
-    }
-
-
 
     public void notifySellerToStartVerification(String email, String name, String accountUrl) {
 
@@ -3385,6 +3425,113 @@ public void notifyVipRegistration(
         };
     }
 
+
+    @Async
+    public void sendReturnShipmentConfirmationToSeller(
+            String sellerEmail,
+            String sellerName,
+            String orderNumber,
+            String productName,
+            String token
+    ) {
+
+        if (sellerEmail == null || sellerEmail.isBlank()) {
+            log.warn("Cannot send return confirmation: seller email is missing.");
+            return;
+        }
+
+        if (token == null || token.isBlank()) {
+            log.warn("Cannot send return confirmation: token is missing.");
+            return;
+        }
+
+        if (returnConfirmationUrl == null || returnConfirmationUrl.isBlank()) {
+            log.error("Cannot send return confirmation: return confirmation URL is missing.");
+            return;
+        }
+
+        String safeSellerName = escapeHtml(
+                sellerName != null ? sellerName : "Seller"
+        );
+
+        String safeOrderNumber = escapeHtml(
+                orderNumber != null ? orderNumber : ""
+        );
+
+        String safeProductName = escapeHtml(
+                productName != null ? productName : ""
+        );
+
+        String encodedToken = URLEncoder.encode(
+                token,
+                StandardCharsets.UTF_8
+        );
+
+        String confirmationLink = returnConfirmationUrl
+                + (returnConfirmationUrl.contains("?") ? "&" : "?")
+                + "token="
+                + encodedToken;
+
+        String safeConfirmationLink = escapeHtml(confirmationLink);
+
+        String subject =
+                "Zwrot produktu – potwierdź odbiór (Return item – confirm receipt) – "
+                        + (orderNumber != null ? orderNumber : "");
+
+        String html =
+                h1("Kupujący przekazał zwracany produkt")
+
+                        + lead("The buyer has marked the returned item as handed over to you.")
+
+                        + p("Witaj " + safeSellerName + ",")
+
+                        + panel(
+                        Tone.NEUTRAL,
+                        label("Numer zamówienia (Order number)")
+                                + orderNumber(safeOrderNumber)
+                                + divider()
+                                + label("Produkt (Product)")
+                                + el("div", "font-size:15px;font-weight:600;", safeProductName)
+                )
+
+                        + section(
+                        "Potwierdź otrzymanie produktu (Confirm receipt)",
+                        p("Kupujący zgłosił przekazanie zwracanego produktu w ramach procesu reklamacyjnego.")
+                                + p("Po fizycznym otrzymaniu zwracanego produktu kliknij poniższy przycisk, aby potwierdzić odbiór.")
+                                + "<a href=\"" + safeConfirmationLink + "\" "
+                                + "style=\"display:inline-block;padding:14px 24px;"
+                                + "background:#111827;color:#ffffff;"
+                                + "text-decoration:none;border-radius:8px;"
+                                + "font-weight:600;\">"
+                                + "Potwierdź odbiór (Confirm receipt)"
+                                + "</a>"
+                                + spacer(16)
+                                + muted(
+                                "Link potwierdzający jest ważny przez 48 godzin. "
+                                        + "The confirmation link expires after 48 hours."
+                        )
+                                + muted(
+                                "Potwierdź odbiór dopiero po fizycznym otrzymaniu zwracanego produktu."
+                        )
+                )
+
+                        + spacer(24)
+
+                        + p("Dziękujemy za współpracę.")
+
+                        + el(
+                        "div",
+                        "font-size:14px;color:#6b7280;",
+                        "Pozdrawiamy,<br><strong>Zespół Kasoa.pl</strong>"
+                );
+
+        sendHtmlEmail(
+                sellerEmail,
+                subject,
+                buildEmailLayout(html)
+        );
+    }
+
     private String getNextStepText(String shipmentStatus) {
 
         if (shipmentStatus == null) {
@@ -3419,7 +3566,6 @@ public void notifyVipRegistration(
      * @param orderNumber
      * @param transferId
      * @param amountToRecover
-     * @param stripeFee
      */
     @Async
     public void sendTransferNotification(
@@ -3431,18 +3577,19 @@ public void notifyVipRegistration(
 
         try {
             NumberFormat currencyFormat =
-                    NumberFormat.getCurrencyInstance(
-                            Locale.forLanguageTag("pl-PL")
-                    );
+                    NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pl-PL"));
 
             String safeOrderNumber = escapeHtml(
                     orderNumber != null ? orderNumber : "—"
             );
 
-            BigDecimal safeAmountToRecoverValue =
-                    amountToRecover != null
-                            ? amountToRecover.abs()
-                            : BigDecimal.ZERO;
+            BigDecimal recovery = amountToRecover != null
+                    ? amountToRecover.abs()
+                    : BigDecimal.ZERO;
+
+            BigDecimal netAmount = sellerPrice != null
+                    ? sellerPrice.subtract(recovery)
+                    : null;
 
             String safeSellerPrice = escapeHtml(
                     sellerPrice != null
@@ -3451,12 +3598,8 @@ public void notifyVipRegistration(
             );
 
             String safeAmountToRecover = escapeHtml(
-                    currencyFormat.format(safeAmountToRecoverValue)
+                    currencyFormat.format(recovery)
             );
-
-            BigDecimal netAmount = sellerPrice != null
-                    ? sellerPrice.subtract(safeAmountToRecoverValue)
-                    : null;
 
             String safeNetAmount = escapeHtml(
                     netAmount != null
@@ -3468,31 +3611,25 @@ public void notifyVipRegistration(
                     transferId != null ? transferId : "—"
             );
 
-            String recoveryRow =
-                    safeAmountToRecoverValue.signum() > 0
-                            ? kvRow(
-                            "Potrącenie zaległych należności",
-                            "− " + safeAmountToRecover
-                    )
-                            : "";
-
             String html =
                     badge("✓ Wypłata zrealizowana", Tone.NEUTRAL)
                             + h1("Przekazaliśmy środki ze sprzedaży")
                             + lead(
-                            "Środki należne Ci za zamówienie zostały "
-                                    + "przekazane na Twoje konto Stripe. "
+                            "Środki należne Ci za zamówienie zostały przekazane na Twoje konto Stripe. "
                                     + "Poniżej znajdziesz szczegółowe rozliczenie:"
                     )
                             + panel(Tone.NEUTRAL, table(
                             kvRow("Numer zamówienia", safeOrderNumber)
                                     + kvRow(
-                                    "Cena sprzedaży",
+                                    "Kwota brutto sprzedającego",
                                     safeSellerPrice
                             )
-                                    + recoveryRow
+                                    + kvRow(
+                                    "Nieodzyskane opłaty Stripe z anulowanych zamówień",
+                                    "− " + safeAmountToRecover
+                            )
                                     + kvTotal(
-                                    "Kwota przekazana",
+                                    "Kwota netto przekazana",
                                     safeNetAmount
                             )
                     ))
@@ -3500,29 +3637,22 @@ public void notifyVipRegistration(
                             + el(
                             "div",
                             "margin:0 0 24px;font-family:" + MONO
-                                    + ";font-size:12px;line-height:19px;color:"
-                                    + MUTED
+                                    + ";font-size:12px;line-height:19px;color:" + MUTED
                                     + ";overflow-wrap:anywhere;word-break:break-all;",
                             safeTransferId
                     )
                             + muted(
-                            "Możesz sprawdzić szczegóły przekazania "
-                                    + "środków na swoim koncie Stripe."
+                            "Możesz sprawdzić szczegóły przekazania środków na swoim koncie Stripe."
                     );
 
             sendHtmlEmail(
                     email,
-                    "Przekazaliśmy środki za zamówienie "
-                            + safeOrderNumber + " – kasoa.pl",
+                    "Przekazaliśmy środki za zamówienie " + safeOrderNumber + " – kasoa.pl",
                     buildEmailLayout(html)
             );
 
         } catch (Exception e) {
-            log.error(
-                    "Failed to send transfer notification to {}",
-                    email,
-                    e
-            );
+            log.error("Failed to send transfer notification to {}", email, e);
         }
     }
 

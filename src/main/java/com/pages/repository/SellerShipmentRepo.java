@@ -1,8 +1,10 @@
 package com.pages.repository;
 
-import com.pages.enums.InventoryStatus;
 import com.pages.enums.ShipmentStatus;
-import com.pages.model.*;
+import com.pages.model.ListingOrder;
+import com.pages.model.SellerProfile;
+import com.pages.model.SellerShipment;
+import com.pages.model.SellerShipmentToken;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -58,5 +60,36 @@ public interface SellerShipmentRepo extends JpaRepository<SellerShipment,Long>, 
     """)
     List<SellerShipment> findAllExpiredUnconfirmedShipmentForUpdate(
             @Param("now") Instant now
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT s
+    FROM SellerShipment s
+    JOIN s.listingOrderItem i
+    WHERE s.shipmentStatus = com.pages.enums.ShipmentStatus.REJECTED
+      AND i.receiptConfirmationStatus =
+          com.pages.enums.ReceiptConfirmationStatus.PENDING
+      AND i.receiptConfirmationTokenExpiresAt IS NOT NULL
+      AND i.receiptConfirmationTokenExpiresAt <= :now
+      AND i.orderItemStatus = com.pages.enums.OrderItemStatus.PAID
+      AND NOT EXISTS (
+          SELECT d
+          FROM OrderDispute d
+          WHERE d.listingOrderItem = i
+      )
+    """)
+    List<SellerShipment> findAllExpiredRejectedShipmentsForUpdate(
+            @Param("now") Instant now
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT s
+    FROM SellerShipment s
+    WHERE s.id = :shipmentId
+""")
+    Optional<SellerShipment> findByIdForUpdate(
+            @Param("shipmentId") Long shipmentId
     );
 }

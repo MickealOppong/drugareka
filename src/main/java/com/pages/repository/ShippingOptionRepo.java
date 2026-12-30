@@ -7,20 +7,21 @@ import com.pages.util.ShippingOption;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 
 @Repository
 public interface ShippingOptionRepo extends JpaRepository<ShippingOption, Long> {
 
-    boolean existsByItemSizeAndDeliveryOptionAndActiveTrue(
-            ItemSize itemSize,
-            DeliveryOption deliveryOption
-    );
-
-    boolean existsByItemSizeAndDeliveryOptionAndActiveTrueAndIdNot(
-            ItemSize itemSize,
+    boolean existsByItemSizeAndDeliveryOptionAndShippingMethodAndIdNot(
+           ItemSize itemSize,
             DeliveryOption deliveryOption,
+            ShippingMethod shippingMethod,
             Long id
+    );
+    boolean existsByItemSizeAndShippingMethod(
+            ItemSize itemSize,
+            ShippingMethod shippingMethod
     );
     Optional<ShippingOption> findByItemSizeAndActiveTrue(ItemSize itemSize);
     Optional<ShippingOption> findByItemSizeAndDeliveryOptionAndShippingMethodAndActiveTrue(ItemSize itemSize, DeliveryOption deliveryOption, ShippingMethod shippingMethod);
