@@ -74,6 +74,8 @@ public class ServiceInvoice extends LogEntity {
 
     @Column(nullable = false, length = 500)
     private String description;
+    @Column(nullable = false)
+    private String orderNumber;
 
     @Column(nullable = false, precision = 12, scale = 2)
     private BigDecimal netAmount;
@@ -115,6 +117,7 @@ public class ServiceInvoice extends LogEntity {
                 .sellerAddress(invoice.getSellerAddress())
                 .sellerNip(invoice.getSellerNip())
 
+                .orderNumber(invoice.orderNumber)
                 .customerName(invoice.getCustomerName())
                 .customerAddress(invoice.getCustomerAddress())
                 .customerNip(invoice.getCustomerNip())

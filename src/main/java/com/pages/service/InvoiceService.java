@@ -116,6 +116,9 @@ public class InvoiceService {
                 ? charge.getDescription()
                 : SERVICE_DESCRIPTION_PREFIX + charge.getOrderNumber();
 
+        String orderNumber = charge
+                .getOrderNumber();
+
         ServiceInvoice invoice = ServiceInvoice.builder()
                 .serviceCharge(charge)
                 .invoiceNumber(sequenceService.nextInvoiceNumber())
@@ -126,6 +129,7 @@ public class InvoiceService {
                 .sellerAddress(SELLER_ADDRESS)
                 .sellerNip(SELLER_NIP)
 
+                .orderNumber(orderNumber)
                 .customerName(customerName.trim())
                 .customerAddress(customerAddress)
 
@@ -468,6 +472,7 @@ public class InvoiceService {
                 .netAmount(response.getNetAmount())
                 .vatRate(response.getVatRate())
                 .vatAmount(response.getVatAmount())
+                .orderNumber(response.getOrderNumber())
                 .grossAmount(response.getGrossAmount())
                 .currency(response.getCurrency())
                 .status(response.getStatus())

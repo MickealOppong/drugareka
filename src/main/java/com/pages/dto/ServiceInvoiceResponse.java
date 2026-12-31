@@ -16,6 +16,8 @@ public class ServiceInvoiceResponse {
     private LocalDate issueDate;
     private LocalDate serviceDate;
 
+    private String orderNumber;
+
     private String sellerName;
     private String sellerAddress;
     private String sellerNip;
