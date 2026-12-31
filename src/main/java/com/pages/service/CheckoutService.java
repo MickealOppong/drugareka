@@ -98,7 +98,7 @@ public class CheckoutService {
             }
 
             if(order.getListingOrderItem().getShippingMethod().equalsIgnoreCase("personal_pickup")){
-                String msg = messageSource.getMessage("checkout.order.persona.creation_failed", null, "Unable to create order.", locale);
+                String msg = messageSource.getMessage("checkout.order.person.creation_failed", null, "Unable to create order.", locale);
                 return ResponseDto.<String>builder()
                         .message(msg)
                         .httpStatus(HttpStatus.UNPROCESSABLE_CONTENT.value())

@@ -4,6 +4,7 @@ import com.pages.dto.InventoryItemRequest;
 import com.pages.dto.InventoryItemResponse;
 import com.pages.enums.InventoryStatus;
 import com.pages.enums.ItemSize;
+import com.pages.enums.ShippingCostPayer;
 import com.pages.enums.ShippingMethod;
 import com.pages.model.InventoryItem;
 import com.pages.model.ProductCondition;
@@ -103,6 +104,11 @@ private final AppUserDetailsService appUserDetailsService;
                     .itemNumber(dto.getItemNumber())
                     .itemSize(getItemDimension(dto.getItemSize()))
                     .productCondition(savedCondition)
+                    .shippingCostPayer(
+                            dto.getShippingCostPayer() != null
+                                    ? ShippingCostPayer.valueOf(dto.getShippingCostPayer().toUpperCase(Locale.ROOT))
+                                    : ShippingCostPayer.BUYER
+                    )
                     .build();
             appUserDetailsService.addSellerRole(dto.getSeller().getUser());
           return inventoryItemRepo.save(newInventory);

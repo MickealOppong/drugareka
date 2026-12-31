@@ -42,6 +42,12 @@ public class ServiceCharge extends LogEntity {
     private BigDecimal netAmount;
 
     /**
+     * VAT rate
+     */
+    @Column(nullable = false, precision = 5, scale = 2)
+    private BigDecimal vatRate;
+
+    /**
      * VAT amount.
      */
     @Column(nullable = false, precision = 12, scale = 2)

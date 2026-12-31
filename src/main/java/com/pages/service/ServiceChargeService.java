@@ -1,3 +1,4 @@
+
 package com.pages.service;
 
 import com.pages.enums.OrderItemStatus;
@@ -9,11 +10,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
-import java.util.Objects;
 
 @Slf4j
 @Service
@@ -23,143 +25,245 @@ public class ServiceChargeService {
     private BigDecimal vatRate;
 
     private final ServiceChargeRepo serviceChargeRepo;
+    private final ServiceChargeWriter serviceChargeWriter;
+    private final InvoiceService invoiceService;
 
-
-    public ServiceChargeService(ServiceChargeRepo serviceChargeRepo) {
+    public ServiceChargeService(
+            ServiceChargeRepo serviceChargeRepo,
+            ServiceChargeWriter serviceChargeWriter,
+            InvoiceService invoiceService
+    ) {
         this.serviceChargeRepo = serviceChargeRepo;
+        this.serviceChargeWriter = serviceChargeWriter;
+        this.invoiceService = invoiceService;
     }
 
+    /**
+     * Creates a positive service charge for each eligible paid order item.
+     * Invoice creation is independent of service charge persistence.
+     */
     @Transactional
     public void createCharge(ListingOrder listingOrder) {
 
-            if(listingOrder==null){
-                return;
+        if (listingOrder == null
+                || listingOrder.getItems() == null
+                || listingOrder.getItems().isEmpty()) {
+            return;
+        }
+
+        List<ListingOrderItem> itemList = listingOrder.getItems();
+
+        for (ListingOrderItem item : itemList) {
+
+            if (item == null
+                    || item.getOrderItemStatus() != OrderItemStatus.PAID) {
+                continue;
             }
 
-            List<ListingOrderItem> itemList = listingOrder.getItems();
+            boolean chargeExists =
+                    serviceChargeRepo
+                            .existsByListingOrderItemAndGrossAmountGreaterThan(
+                                    item, BigDecimal.ZERO
+                            );
 
-            if(itemList.isEmpty()){
-                return;
+            if (chargeExists) {
+                log.info(
+                        "Service charge already exists for order item ID: {}",
+                        item.getId()
+                );
+                continue;
             }
 
-            for(ListingOrderItem item:itemList){
+            BigDecimal grossAmount = item.getServiceCharge();
 
-                if(item.getOrderItemStatus()!= OrderItemStatus.PAID) {
-                    continue;
-                }
-                // Step 1: Declare your standard Polish 23% VAT extraction parameters as explicit BigDecimals
-                BigDecimal vatNumerator = vatRate;
-                BigDecimal vatDenominator = new BigDecimal(100).add(vatNumerator);
-
-// Step 2: Calculate the tax fraction multiplier using 6 places of precision to prevent rounding leak errors
-                BigDecimal vatMultiplier = vatNumerator.divide(vatDenominator, 6, RoundingMode.HALF_UP);
-
-// Step 3: Extract the exact VAT component safely from your Order Total Gross Price
-                BigDecimal grossServiceChargeTotal = item.getServiceCharge();
-
-                log.info("Billing Engine: Summed up overall gross service fee totals: {} zł for Order ID: {}",
-                        grossServiceChargeTotal, listingOrder.getId());
-
-                BigDecimal vatAmount = grossServiceChargeTotal.multiply(vatMultiplier)
-                        .setScale(2, RoundingMode.HALF_UP);
-
-                log.info("Tax Engine: Extracted 23% VAT accounting component: {} zł from Gross Order Total: {} zł",
-                        vatAmount, grossServiceChargeTotal);
-
-
-                ServiceCharge serviceCharge = ServiceCharge.builder()
-                        .listingOrderItem(item)
-                        .buyer(listingOrder.getBuyer())
-                        .currency(listingOrder.getCurrency())
-                        .description("Service charge earned")
-                        .orderNumber(listingOrder.getOrderNumber())
-                        .grossAmount(grossServiceChargeTotal)
-                        .netAmount(grossServiceChargeTotal.subtract(vatAmount))
-                        .vatAmount(vatAmount)
-                        .build();
-                serviceChargeRepo.save(serviceCharge);
-                log.info("Tax Engine: Service Charge ledger block successfully locked down for Order ID: {}", listingOrder.getId());
+            if (grossAmount == null
+                    || grossAmount.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
             }
 
+            BigDecimal vatAmount = calculateVat(grossAmount);
+            BigDecimal netAmount = grossAmount.subtract(vatAmount);
+
+            ServiceCharge charge = ServiceCharge.builder()
+                    .listingOrderItem(item)
+                    .buyer(listingOrder.getBuyer())
+                    .currency(listingOrder.getCurrency())
+                    .description("Service charge earned")
+                    .orderNumber(listingOrder.getOrderNumber())
+                    .netAmount(netAmount)
+                    .vatRate(vatRate)
+                    .vatAmount(vatAmount)
+                    .grossAmount(grossAmount)
+                    .build();
+
+            ServiceCharge savedCharge =
+                    serviceChargeWriter.save(charge);
+
+            createInvoiceAfterCommit(savedCharge);
+
+            log.info(
+                    "Service charge saved for order item ID: {}",
+                    item.getId()
+            );
+        }
     }
 
+    /**
+     * Retained for compatibility with existing code.
+     * Not part of the active refund workflow.
+     */
     @Transactional
     public void chargeRefundToSellerAccount(ListingOrderItem orderItem) {
 
-        if(orderItem==null){
+        if (orderItem == null
+                || orderItem.getOrderItemStatus() != OrderItemStatus.PAID) {
             return;
         }
 
-        if(orderItem.getOrderItemStatus()!= OrderItemStatus.PAID) {
-           return;
+        BigDecimal grossAmount = orderItem.getServiceCharge();
+
+        if (grossAmount == null
+                || grossAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
         }
-        // Step 1: Declare your standard Polish 23% VAT extraction parameters as explicit BigDecimals
-        BigDecimal vatNumerator = vatRate;
-        BigDecimal vatDenominator = new BigDecimal(100).add(vatNumerator);
 
-// Step 2: Calculate the tax fraction multiplier using 6 places of precision to prevent rounding leak errors
-        BigDecimal vatMultiplier = vatNumerator.divide(vatDenominator, 6, RoundingMode.HALF_UP);
+        BigDecimal vatAmount = calculateVat(grossAmount);
+        BigDecimal netAmount = grossAmount.subtract(vatAmount);
 
-// Step 3: Extract the exact VAT component safely from your Order Total Gross Price
-        BigDecimal grossServiceChargeTotal = orderItem.getServiceCharge();
-
-        log.info("Billing Engine: Summed up overall gross service fee totals: {} zł for Order item ID: {}",
-                grossServiceChargeTotal, orderItem.getId());
-
-        BigDecimal vatAmount = grossServiceChargeTotal.multiply(vatMultiplier)
-                .setScale(2, RoundingMode.HALF_UP);
-
-        log.info("Tax Engine: Extracted 23% VAT accounting component: {} zł from Gross Order item Total: {} zł",
-                vatAmount, grossServiceChargeTotal);
-
-
-        ServiceCharge serviceCharge = ServiceCharge.builder()
+        ServiceCharge charge = ServiceCharge.builder()
                 .listingOrderItem(orderItem)
                 .buyer(orderItem.getListingOrder().getBuyer())
-                .currency("PLN")
+                .currency(orderItem.getListingOrder().getCurrency())
                 .description("Service charge chargeback for seller cancellation")
                 .orderNumber(orderItem.getListingOrder().getOrderNumber())
-                .grossAmount(grossServiceChargeTotal)
-                .netAmount(grossServiceChargeTotal.subtract(vatAmount))
+                .netAmount(netAmount)
+                .vatRate(vatRate)
                 .vatAmount(vatAmount)
+                .grossAmount(grossAmount)
                 .build();
-        serviceChargeRepo.save(serviceCharge);
-        log.info("Tax Engine: Service Charge ledger block successfully locked down for Order item ID: {}", orderItem.getId());
 
+        ServiceCharge savedCharge =
+                serviceChargeWriter.save(charge);
+
+        log.info(
+                "Service charge chargeback saved for order item ID: {}",
+                orderItem.getId()
+        );
     }
 
+    /**
+     * Creates a negative service charge to reverse the original charge.
+     */
     @Transactional
     public void reverseCharge(ListingOrderItem item) {
 
-        if(item==null){
+        if (item == null) {
             return;
         }
-        ServiceCharge charge = serviceChargeRepo.findByListingOrderItem(item).orElse(null);
-        if(charge==null){
-            throw new IllegalStateException("Object does not exist");
+
+        boolean reversalExists =
+                serviceChargeRepo
+                        .existsByListingOrderItemAndGrossAmountLessThan(
+                                item, BigDecimal.ZERO
+                        );
+
+        if (reversalExists) {
+            log.info(
+                    "Service charge reversal already exists for order item ID: {}",
+                    item.getId()
+            );
+            return;
         }
-        ServiceCharge originalCharge = serviceChargeRepo.findByListingOrderItem(item).orElse(null);
-        if(originalCharge==null){
-           throw new IllegalStateException("Object does not exist");
-        }
 
-        BigDecimal grossServiceChargeTotal = originalCharge.getGrossAmount();
-        log.info("Billing Engine: Reversing service fee totals: {} zł for Order ID: {}",
-                grossServiceChargeTotal ,item.getId());
+        ServiceCharge originalCharge =
+                serviceChargeRepo
+                        .findFirstByListingOrderItemAndGrossAmountGreaterThanOrderByIdAsc(
+                                item, BigDecimal.ZERO
+                        )
+                        .orElseThrow(() ->
+                                new IllegalStateException(
+                                        "Original service charge not found for order item ID: "
+                                                + item.getId()
+                                )
+                        );
 
-
-        ServiceCharge serviceCharge = ServiceCharge.builder()
+        ServiceCharge reversal = ServiceCharge.builder()
                 .listingOrderItem(item)
                 .buyer(originalCharge.getBuyer())
                 .currency(originalCharge.getCurrency())
                 .description("Service charge reversal for unfulfilled order")
-                .grossAmount(originalCharge.getGrossAmount().negate())
-                .orderNumber(item.getListingOrder().getOrderNumber())
+                .orderNumber(originalCharge.getOrderNumber())
                 .netAmount(originalCharge.getNetAmount().negate())
+                .vatRate(originalCharge.getVatRate())
                 .vatAmount(originalCharge.getVatAmount().negate())
+                .grossAmount(originalCharge.getGrossAmount().negate())
                 .build();
-        serviceChargeRepo.save(serviceCharge);
-        log.info("Tax Engine: Service Charge reversal block successfully locked down for Order ID: {}", item.getId());
 
+        ServiceCharge savedReversal =
+                serviceChargeWriter.save(reversal);
+
+        createInvoiceAfterCommit(savedReversal);
+
+        log.info(
+                "Negative service charge saved for order item ID: {}",
+                item.getId()
+        );
+    }
+
+    /**
+     * Invoice creation must never undo a successfully saved service charge.
+     */
+    private void createInvoiceAfterCommit(ServiceCharge charge) {
+
+        Long serviceChargeId = charge.getId();
+
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            createInvoiceSafely(serviceChargeId);
+            return;
+        }
+
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+
+                    @Override
+                    public void afterCommit() {
+                        createInvoiceSafely(serviceChargeId);
+                    }
+                }
+        );
+    }
+
+    private void createInvoiceSafely(Long serviceChargeId) {
+
+        try {
+            invoiceService.createInvoice(serviceChargeId);
+
+            log.info(
+                    "Invoice created for service charge ID: {}",
+                    serviceChargeId
+            );
+
+        } catch (Exception ex) {
+            log.error(
+                    "Service charge {} was saved, but invoice creation failed.",
+                    serviceChargeId,
+                    ex
+            );
+        }
+    }
+
+    /**
+     * Extracts VAT from a gross amount.
+     */
+    private BigDecimal calculateVat(BigDecimal grossAmount) {
+
+        BigDecimal rateMultiplier = vatRate.divide(
+                BigDecimal.valueOf(100).add(vatRate),
+                10,
+                RoundingMode.HALF_UP
+        );
+
+        return grossAmount.multiply(rateMultiplier)
+                .setScale(2, RoundingMode.HALF_UP);
     }
 }

@@ -968,6 +968,7 @@ public class ListingTransactionService {
                     .model(productData.getModel())
                     .itemNumber(productData.getItemNumber())
                     .status(InventoryStatus.AVAILABLE)
+                    .shippingCostPayer(productData.getShippingCostPayer())
                     .build();
             InventoryItem savedInventoryItem = inventoryItemService.addNewInventory(inventoryItemRequest);
 

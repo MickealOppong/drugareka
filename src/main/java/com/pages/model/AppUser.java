@@ -63,7 +63,8 @@ public class AppUser extends LogEntity implements UserDetails {
     @Column(nullable = false)
     @Builder.Default
     private boolean credentialsNonExpired =true;
-    private String accountNumber;
+    @Column(name = "stripe_customer_id", unique = true)
+    private String stripeCustomerId;
 
 
     //User role

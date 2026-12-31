@@ -70,8 +70,8 @@ public class InventoryItem extends LogEntity {
 
     private String collectionCity;
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private ShippingCostPayer shippingCostPayer=ShippingCostPayer.BUYER;
+    @Column(name = "shipping_cost_payer", nullable = false)
+    private ShippingCostPayer shippingCostPayer = ShippingCostPayer.BUYER;
 
 
 }

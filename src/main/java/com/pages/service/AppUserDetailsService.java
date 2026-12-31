@@ -147,6 +147,10 @@ public class AppUserDetailsService implements UserDetailsService {
 
     }
 
+    public boolean hasStripeCustomerId(Long userId){
+        return appUserRepo.existsByIdAndStripeCustomerIdIsNotNull(userId);
+    }
+
     @Transactional
     public ResponseDto<Object> deleteMyAccount(Jwt jwt) {
 
