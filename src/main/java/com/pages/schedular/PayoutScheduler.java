@@ -18,8 +18,10 @@ public class PayoutScheduler {
      * Process eligible seller payouts.
      * Runs twice a day, at 11 am and 5pm
      */
-  @Scheduled(fixedDelay = 120_000)
-    //@Scheduled(cron = "0 0 11,17 * * *", zone = "Europe/Warsaw")
+    @Scheduled(
+            cron = "${app.scheduling.payout_cron:0 0 9,17 * * *}",
+            zone = "Europe/Warsaw"
+    )
     public void executePayout() {
         log.info("Payout scheduler started");
 

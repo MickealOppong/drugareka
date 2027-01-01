@@ -18,8 +18,7 @@ public class OrderCleanupService {
 
 
     // Runs once every 5 minutes (300,000 milliseconds)
-     @Scheduled(fixedDelay = 120_000)
-    //@Scheduled(cron = "0 0 11,16 * * *", zone = "Europe/Warsaw")
+     @Scheduled(cron = "${app.scheduling.approve-order:0 */30 * * * *}")
     @Transactional
     public void handleUnconfirmedPaidOrdersForPayout() {
 
@@ -36,10 +35,13 @@ public class OrderCleanupService {
     }
 
 
-    // Runs once every 5 minutes (300,000 milliseconds)
+    // Runs once every 30 minutes
     // @Scheduled(fixedDelay = 120_000)
     @Primary
-    @Scheduled(cron = "0 0 9,17 * * *", zone = "Europe/Warsaw")
+    @Scheduled(
+            cron = "${app.scheduling.cancel-unconfirmed-order-cron:0 */30 * * * *}",
+            zone = "Europe/Warsaw"
+    )
     @Transactional
     public void handleUnconfirmedPaidOrdersShipmentForRefund() {
 
@@ -55,7 +57,7 @@ public class OrderCleanupService {
 
     }
 
-
+/*
     // Runs once every 5 minutes (300,000 milliseconds)
     // @Scheduled(fixedDelay = 120_000)
     @Primary
@@ -76,8 +78,10 @@ public class OrderCleanupService {
     }
 
 
+ */
+
     // Runs once every 5 minutes (300,000 milliseconds)
-    @Scheduled(fixedDelay = 120_000)
+    @Scheduled(fixedDelayString = "${app.scheduling.order-cleanup-delay:300000}")
     @Transactional
     public void cleanupAbandonedReservations() {
 

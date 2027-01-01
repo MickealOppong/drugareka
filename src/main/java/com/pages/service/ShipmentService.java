@@ -1214,7 +1214,6 @@ public class ShipmentService {
 
                 shipment.setReceiptConfirmedAt(Instant.now());
                 shipment.setShipmentStatus(ShipmentStatus.RETURNED);
-
                 shipment.setReceiptConfirmationToken(null);
                 shipment.setReceiptConfirmationTokenExpiresAt(null);
 

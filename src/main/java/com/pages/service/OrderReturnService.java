@@ -60,7 +60,8 @@ public class OrderReturnService {
         try {
             // 2. THIRD-PARTY DISPATCH WORKFLOW: Executed strictly outside active database connection locks
             // Fires an automated refund request to return the escrow funds back to the buyer's account.
-              paymentRefundLedgerService.createRefundFromSellerCancellation(lockedItem);
+              paymentRefundLedgerService.createRefundFromSellerCancellation(lockedItem,
+                      new AuditActor(authenticatedUser.getId().toString(), "USER"));
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
             sellerProfileService.updateSellerTotalPayoutWithRefund(
@@ -130,9 +131,8 @@ public class OrderReturnService {
         try {
 
             // Refund item price
-            paymentRefundLedgerService.createRefundFromReturnExcludingServiceCharge(
-                    lockedItem
-            );
+            paymentRefundLedgerService.createRefundFromReturn(lockedItem,
+                    new AuditActor("SYSTEM", "SYSTEM"));
 
 
             // Adjust seller's payout totals.
@@ -195,9 +195,12 @@ public class OrderReturnService {
 
             // 2. THIRD-PARTY DISPATCH WORKFLOW: Executed strictly outside active database connection locks
             // Fires an automated refund request to return the escrow funds back to the buyer's account.
-            paymentRefundLedgerService.createRefundFromReturn(lockedItem);
+            paymentRefundLedgerService.createRefundFromSellerCancellation(lockedItem,
+                    new AuditActor(appUser.getId().toString(), "USER"));
 
-            paymentRefundLedgerService.debitServiceChargeToSellerForBuyerRefund(lockedItem);
+           // paymentRefundLedgerService.debitServiceChargeToSellerForBuyerRefund(lockedItem);
+            serviceChargeService.reverseCharge(lockedItem);
+
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
             sellerProfileService.updateSellerTotalPayoutWithRefund(
@@ -260,15 +263,16 @@ public class OrderReturnService {
             // Refund item price and service charge to buyer.
             // Existing method also records the seller's
             // item-price reversal and allocated Stripe fee.
-            paymentRefundLedgerService.createRefundFromReturn(
-                    lockedItem
+            paymentRefundLedgerService.createRefundFromSellerCancellation(
+                    lockedItem,
+                    new AuditActor("SYSTEM", "SYSTEM")
             );
 
             // Record service-charge liability against seller.
-            paymentRefundLedgerService
-                    .debitServiceChargeToSellerForBuyerRefund(
-                            lockedItem
-                    );
+            //paymentRefundLedgerService.debitServiceChargeToSellerForBuyerRefund(lockedItem);
+            serviceChargeService.reverseCharge(
+                    lockedItem
+            );
 
             // Adjust seller's payout totals.
             sellerProfileService
@@ -318,7 +322,8 @@ public class OrderReturnService {
         try {
             // 2. THIRD-PARTY DISPATCH WORKFLOW: Executed strictly outside active database connection locks
             // Fires an automated refund request to return the escrow funds back to the buyer's account.
-           paymentRefundLedgerService.createBuyerRefund(lockedItem);
+           paymentRefundLedgerService.createBuyerRefund(lockedItem,
+                   new AuditActor(authenticatedUser.getId().toString(), "USER"));
 
             // Process accounting balance adjustment clawbacks securely inside the database instance lock
             sellerProfileService.updateSellerTotalPayoutWithRefund(

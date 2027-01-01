@@ -11,6 +11,7 @@ import com.pages.repository.*;
 import com.stripe.model.checkout.Session;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DuplicateKeyException;
@@ -47,6 +48,11 @@ public class OrderDisputeService {
     private final StripePaymentProviderService stripePaymentProviderService;
     private final ReturnShipmentRepo returnShipmentRepo;
     private final BusinessAuditService businessAuditService;
+
+
+
+    @Value("${app.seller.order.cancellation-limit}")
+    private String orderCancellationLimit;
 
     // Dynamic bundle translation shortcut helper method
     private String getMessage(String code) {

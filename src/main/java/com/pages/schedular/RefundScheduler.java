@@ -1,26 +1,10 @@
 package com.pages.schedular;
 
-import com.pages.enums.PaymentProvider;
-import com.pages.enums.PaymentStatus;
-import com.pages.model.Payment;
 import com.pages.service.PaymentService;
-import com.pages.service.PayoutProcessingService;
-import com.stripe.exception.StripeException;
-import com.stripe.model.Refund;
-import com.stripe.param.RefundCreateParams;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.math.RoundingMode;
-import java.time.Instant;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 @Slf4j
 @Component
@@ -33,8 +17,10 @@ private final PaymentService paymentService;
      * Process eligible seller payouts.
      * Runs again 2 minutes after the previous execution finishes.
      */
-    //@Scheduled(cron = "0 0 9,17 * * *", zone = "Europe/Warsaw")
-    @Scheduled(fixedDelay = 240_000)
+    @Scheduled(
+            cron = "${app.scheduling.refund_cron:0 */30 * * * *}",
+            zone = "Europe/Warsaw"
+    )
     public void executeRefund() {
         log.info("Refund scheduler started");
 

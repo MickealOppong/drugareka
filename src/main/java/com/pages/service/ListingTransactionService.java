@@ -101,30 +101,43 @@ public class ListingTransactionService {
     @Transactional
     public boolean editSellerProduct(Jwt jwt, ProductData productData) {
         Locale locale = LocaleContextHolder.getLocale();
+
         try {
             // =====================================================
             // 1. AUTHENTICATION
             // =====================================================
             if (jwt == null) {
-                String msg = messageSource.getMessage("api.listing.auth.required", null, "Authentication required.", locale);
+                String msg = messageSource.getMessage(
+                        "api.listing.auth.required",
+                        null,
+                        "Authentication required.",
+                        locale
+                );
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
             }
 
             if (productData == null || productData.getId() == null) {
-                String msg = messageSource.getMessage("api.listing.id.required", null, "Listing ID is required.", locale);
+                String msg = messageSource.getMessage(
+                        "api.listing.id.required",
+                        null,
+                        "Listing ID is required.",
+                        locale
+                );
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
             }
 
-            // 1. Validate product images
-            if (productData.getImages() == null
-                    || productData.getImages().length==0) {
-
+            // =====================================================
+            // 2. VALIDATE PRODUCT IMAGES
+            // =====================================================
+            if (productData.getImages() == null || productData.getImages().length == 0) {
                 throw new PhotoNotFoundException(
                         "api.add_listing.product.image.error"
                 );
             }
 
-            // 2. Safely extract category path
+            // =====================================================
+            // 3. EXTRACT CATEGORY PATH
+            // =====================================================
             List<String> categories = productData.getCategoryPath() == null
                     ? Collections.emptyList()
                     : Arrays.stream(productData.getCategoryPath().split("/"))
@@ -133,7 +146,6 @@ public class ListingTransactionService {
                     .filter(StringUtils::hasText)
                     .toList();
 
-            // 3. Determine category requirements
             boolean requiresDimensions = categories.stream()
                     .anyMatch(DIMENSION_REQUIRED_CATEGORIES::contains);
 
@@ -143,52 +155,56 @@ public class ListingTransactionService {
             boolean requiresItemNumber = categories.stream()
                     .anyMatch(ITEM_NUMBER_REQUIRED_CATEGORIES::contains);
 
-            // 4. Validate dimensions
+            // =====================================================
+            // 4. VALIDATE DIMENSIONS
+            // =====================================================
             boolean missingDimensions =
                     !StringUtils.hasText(productData.getHeight())
                             || !StringUtils.hasText(productData.getWidth())
                             || !StringUtils.hasText(productData.getDepth());
 
             if (requiresDimensions && missingDimensions) {
-
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         messageSource.getMessage(
                                 "api.add_listing.product.error",
                                 null,
-                                LocaleContextHolder.getLocale()
+                                locale
                         )
                 );
             }
 
-            // 5. Validate model
+            // =====================================================
+            // 5. VALIDATE MODEL
+            // =====================================================
             if (requiresModel && !StringUtils.hasText(productData.getModel())) {
-
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         messageSource.getMessage(
                                 "api.add_listing.product.model.error",
                                 null,
-                                LocaleContextHolder.getLocale()
+                                locale
                         )
                 );
             }
 
-            // 6. Validate OEM / part / product number
-            if (requiresItemNumber
-                    && !StringUtils.hasText(productData.getItemNumber())) {
-
+            // =====================================================
+            // 6. VALIDATE ITEM NUMBER
+            // =====================================================
+            if (requiresItemNumber && !StringUtils.hasText(productData.getItemNumber())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         messageSource.getMessage(
                                 "api.add_listing.automotive.item_number.error",
                                 null,
-                                LocaleContextHolder.getLocale()
+                                locale
                         )
                 );
             }
 
-            // 7. Validate personal collection city
+            // =====================================================
+            // 7. VALIDATE PERSONAL COLLECTION CITY
+            // =====================================================
             if (productData.isPersonalCollectionAvailable()
                     && !StringUtils.hasText(productData.getCollectionCity())) {
 
@@ -197,207 +213,338 @@ public class ListingTransactionService {
                         messageSource.getMessage(
                                 "api.add_listing.city.error",
                                 null,
-                                LocaleContextHolder.getLocale()
+                                locale
                         )
                 );
             }
 
             // =====================================================
-            // 2. GET CURRENT USER
+            // 8. GET CURRENT USER
             // =====================================================
             String username = jwt.getSubject();
+
             AppUser appUser = appUserDetailsService.getAppUserByUsername(username);
+
             if (appUser == null) {
-                String msg = messageSource.getMessage("api.listing.user.not_found", null, "User profile not found.", locale);
-                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+                String msg = messageSource.getMessage(
+                        "api.listing.user.not_found",
+                        null,
+                        "User profile not found.",
+                        locale
+                );
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
             }
 
+            boolean isAdmin = appUser.isSysAdmin();
+
             // =====================================================
-            // 3. GET SELLER PROFILE
+            // 9. GET SELLER PROFILE
             // =====================================================
-            SellerProfile sellerProfile = sellerProfileService.getSellerProfile(appUser.getId());
+            SellerProfile sellerProfile =
+                    sellerProfileService.getSellerProfile(appUser.getId());
 
+            if (!isAdmin) {
+                if (sellerProfile == null
+                        || sellerProfile.getStatus() != SellerStatus.ACTIVE) {
 
-            if(sellerProfile!=null){
-                //prevent listing for problematic sellers
-                // Prevent listing for sellers who are not active
-                boolean isNotEligible =
-                        sellerProfile.getStatus() != SellerStatus.ACTIVE;
-
-                if(isNotEligible){
-                    throw new DuplicateKeyException(
-                            messageSource.getMessage("api.add_listing.seller.forbidden",null,LocaleContextHolder.getLocale())
+                    throw new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            messageSource.getMessage(
+                                    "api.add_listing.seller.forbidden",
+                                    null,
+                                    locale
+                            )
                     );
                 }
             }
-            if(sellerProfile==null && !appUser.isSysAdmin()){
-                throw new DuplicateKeyException(
-                        messageSource.getMessage("api.add_listing.seller.forbidden",null,LocaleContextHolder.getLocale())
-                );
-            }
-
 
             // =====================================================
-            // 4. FIND EXISTING LISTING
+            // 10. FIND EXISTING LISTING
             // =====================================================
-            ListingTransaction listing = listingTransactionRepo.findById(productData.getId())
+            ListingTransaction listing = listingTransactionRepo
+                    .findById(productData.getId())
                     .orElseThrow(() -> new IllegalArgumentException(
-                            messageSource.getMessage("api.listing.not_found", null, "Listing not found.", locale)
+                            messageSource.getMessage(
+                                    "api.listing.not_found",
+                                    null,
+                                    "Listing not found.",
+                                    locale
+                            )
                     ));
 
-            if(listing.getInventory().getStatus()==InventoryStatus.SOLD || listing.getInventory().getStatus()==InventoryStatus.RESERVED){
-                String msg = messageSource.getMessage("api.listing.edit.reserved", null, "This listing is currently reserved and cannot be modified.", locale);
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+            if (listing.getInventory().getStatus() == InventoryStatus.SOLD
+                    || listing.getInventory().getStatus() == InventoryStatus.RESERVED) {
+
+                String msg = messageSource.getMessage(
+                        "api.listing.edit.reserved",
+                        null,
+                        "This listing is currently reserved and cannot be modified.",
+                        locale
+                );
+
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
             }
+
             // =====================================================
-            // 5. GET INVENTORY
+            // 11. GET INVENTORY
             // =====================================================
             InventoryItem inventoryItem = listing.getInventory();
+
             if (inventoryItem == null) {
                 throw new IllegalStateException(
-                        messageSource.getMessage("api.listing.inventory.missing", null, "Inventory records missing for listing.", locale)
+                        messageSource.getMessage(
+                                "api.listing.inventory.missing",
+                                null,
+                                "Inventory records missing for listing.",
+                                locale
+                        )
                 );
             }
 
             // =====================================================
-            // 6. VERIFY SELLER OWNS THIS LISTING
+            // 12. VERIFY LISTING OWNERSHIP
             // =====================================================
-            boolean isAdmin = appUser.getUserRoles().stream()
-                    .map(AppUserRole::getRole)
-                    .anyMatch(role -> role.equalsIgnoreCase("ROLE_ADMIN"));
-
             if (isAdmin) {
-                log.info("Security Gate: System Administrator [{}] granted moderation access to listing ID: {}",
-                        appUser.getUsername(), productData.getId());
+                log.info(
+                        "System Administrator [{}] granted moderation access to listing ID [{}]",
+                        appUser.getUsername(),
+                        productData.getId()
+                );
             } else {
+                if (inventoryItem.getSeller() == null
+                        || sellerProfile == null
+                        || !Objects.equals(
+                        inventoryItem.getSeller().getId(),
+                        sellerProfile.getId()
+                )) {
 
-                if (sellerProfile !=null && !inventoryItem.getSeller().getId().equals(sellerProfile.getId())) {
-                    log.warn("Security Shield: Unauthorized modification attempt on Listing [{}] by Vendor [{}]",
-                            inventoryItem.getId(), sellerProfile.getId());
-                    String msg = messageSource.getMessage("api.listing.edit.unauthorized", null, "You are not authorized to edit this listing.", locale);
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+                    log.warn(
+                            "Unauthorized modification attempt on Listing [{}] by User [{}]",
+                            inventoryItem.getId(),
+                            appUser.getId()
+                    );
+
+                    String msg = messageSource.getMessage(
+                            "api.listing.edit.unauthorized",
+                            null,
+                            "You are not authorized to edit this listing.",
+                            locale
+                    );
+
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, msg);
                 }
             }
 
             // =====================================================
-            // 7. DON'T EDIT RESERVED OR SOLD ITEMS
+            // 13. DON'T EDIT RESERVED OR SOLD ITEMS
             // =====================================================
             if (inventoryItem.getStatus() == InventoryStatus.RESERVED) {
-                String msg = messageSource.getMessage("api.listing.edit.reserved", null, "This listing is currently reserved and cannot be modified.", locale);
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        messageSource.getMessage(
+                                "api.listing.edit.reserved",
+                                null,
+                                "This listing is currently reserved and cannot be modified.",
+                                locale
+                        )
+                );
             }
 
             if (inventoryItem.getStatus() == InventoryStatus.SOLD) {
-
-                String msg = messageSource.getMessage("api.listing.edit.sold", null, "A sold listing cannot be edited.", locale);
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,msg);
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        messageSource.getMessage(
+                                "api.listing.edit.sold",
+                                null,
+                                "A sold listing cannot be edited.",
+                                locale
+                        )
+                );
             }
-// =====================================================
-// 8. UPDATE PRODUCT CATALOG
-// =====================================================
-            ProductCatalog productCatalog = inventoryItem.getProductCatalog();
 
-            String previousName = productCatalog.getName();
+            // =====================================================
+            // 14. UPDATE PRODUCT CATALOG
+            // =====================================================
+            ProductCatalog productCatalog = inventoryItem.getProductCatalog();
 
             if (productCatalog == null) {
                 throw new IllegalStateException(
-                        messageSource.getMessage("api.listing.catalog.missing", null, "Product catalog entry not found.", locale)
+                        messageSource.getMessage(
+                                "api.listing.catalog.missing",
+                                null,
+                                "Product catalog entry not found.",
+                                locale
+                        )
                 );
             }
-            Brand retreivedBrand = brandService.findByNameOrCreate(productData.getBrand());
-            if (!productCatalog.getBrand().getName().equalsIgnoreCase(retreivedBrand.getName())) {
-                productCatalog.setBrand(retreivedBrand);
+
+            String previousName = productCatalog.getName();
+
+            Brand retrievedBrand =
+                    brandService.findByNameOrCreate(productData.getBrand());
+
+            if (productCatalog.getBrand() == null
+                    || !productCatalog.getBrand().getName()
+                    .equalsIgnoreCase(retrievedBrand.getName())) {
+                productCatalog.setBrand(retrievedBrand);
             }
-            Category newCategory = categoryService.getCategoryByPath(productData.getCategoryPath());
-            if (!productCatalog.getCategory().getName().equalsIgnoreCase(newCategory.getName())) {
+
+            Category newCategory =
+                    categoryService.getCategoryByPath(productData.getCategoryPath());
+
+            if (productCatalog.getCategory() == null
+                    || !productCatalog.getCategory().getName()
+                    .equalsIgnoreCase(newCategory.getName())) {
                 productCatalog.setCategory(newCategory);
             }
+
             productCatalog.setName(productData.getName());
             productCatalog.setDescription(productData.getDescription());
-            productCatalog.setSlug(UtilService.formatNameToSlug(productData.getName()));
-           ProductCatalog savedProductCatalog= productCatalogService.save(productCatalog);
-// =====================================================
-// 9. UPDATE INVENTORY
-// =====================================================
+            productCatalog.setSlug(
+                    UtilService.formatNameToSlug(productData.getName())
+            );
+
+            ProductCatalog savedProductCatalog =
+                    productCatalogService.save(productCatalog);
+
+            // =====================================================
+            // 15. UPDATE INVENTORY
+            // =====================================================
             inventoryItem.setDeliveryInfo(productData.getShippingInfo());
-            inventoryItem.setItemSize(inventoryItemService.getItemDimension(productData.getItemSize()));
-            inventoryItem.setPersonalCollectionAvailable(productData.isPersonalCollectionAvailable());
+            inventoryItem.setItemSize(
+                    inventoryItemService.getItemDimension(productData.getItemSize())
+            );
+            inventoryItem.setPersonalCollectionAvailable(
+                    productData.isPersonalCollectionAvailable()
+            );
             inventoryItem.setCollectionCity(productData.getCollectionCity());
             inventoryItem.setQuantity(productData.getQuantity());
 
             if (StringUtils.hasText(productData.getProductionYear())) {
                 inventoryItem.setProductionYear(productData.getProductionYear());
             }
+
             if (StringUtils.hasText(productData.getWidth())) {
                 inventoryItem.setWidth(productData.getWidth());
             }
+
             if (StringUtils.hasText(productData.getHeight())) {
                 inventoryItem.setHeight(productData.getHeight());
             }
+
             if (StringUtils.hasText(productData.getDepth())) {
                 inventoryItem.setDepth(productData.getDepth());
             }
+
             if (StringUtils.hasText(productData.getModel())) {
                 inventoryItem.setModel(productData.getModel());
             }
+
             if (StringUtils.hasText(productData.getItemNumber())) {
                 inventoryItem.setItemNumber(productData.getItemNumber());
             }
-            ProductCondition newCondition = productConditionService.getConditionByName(productData.getCondition());
-            if (!inventoryItem.getProductCondition().getName().equalsIgnoreCase(newCondition.getName())) {
+
+            ProductCondition newCondition =
+                    productConditionService.getConditionByName(productData.getCondition());
+
+            if (inventoryItem.getProductCondition() == null
+                    || !inventoryItem.getProductCondition().getName()
+                    .equalsIgnoreCase(newCondition.getName())) {
                 inventoryItem.setProductCondition(newCondition);
             }
+
             inventoryItem.setQuantity(productData.getQuantity());
             inventoryItem.setSku(productData.getSku());
-           InventoryItem savedInventoryItem= inventoryItemService.save(inventoryItem);
-// =====================================================
-// 10. UPDATE PRICE
-// =====================================================
-            InventoryItemPrice currentPrice = inventoryItemPriceService.getPrices(inventoryItem.getId());
+
+            InventoryItem savedInventoryItem =
+                    inventoryItemService.save(inventoryItem);
+
+            // =====================================================
+            // 16. UPDATE PRICE
+            // =====================================================
+            InventoryItemPrice currentPrice =
+                    inventoryItemPriceService.getPrices(inventoryItem.getId());
+
+            if (currentPrice == null) {
+                throw new IllegalStateException("Inventory price record not found.");
+            }
+
             BigDecimal oldPrice = currentPrice.getSellerNewPrice();
             BigDecimal newPrice = productData.getPrice();
             BigDecimal minPrice = productData.getMinPrice();
+
             if (newPrice == null) {
                 throw new IllegalArgumentException(
-                        messageSource.getMessage("api.listing.product.price.empty", null, "Price is required.", locale)
+                        messageSource.getMessage(
+                                "api.listing.product.price.empty",
+                                null,
+                                "Price is required.",
+                                locale
+                        )
                 );
             }
+
             currentPrice.setSellerOldPrice(oldPrice);
             currentPrice.setSellerNewPrice(newPrice);
             currentPrice.setServiceCharge(pricingService.getServiceCharge(newPrice));
             currentPrice.setInventoryItem(inventoryItem);
             currentPrice.setSellerMinPrice(minPrice);
             currentPrice.setReason("Listing price updated");
+
             inventoryItemPriceService.savePrice(currentPrice);
-// =====================================================
-// 11. UPDATE MEDIA
-// =====================================================
-            mediaService.updateMediaFile(productData.getImages(), productData.getImageSortOrder(), inventoryItem);
-// =====================================================
-// 12. UPDATE LISTING STATUS
-// =====================================================
+
+            // =====================================================
+            // 17. UPDATE MEDIA
+            // =====================================================
+            mediaService.updateMediaFile(
+                    productData.getImages(),
+                    productData.getImageSortOrder(),
+                    inventoryItem
+            );
+
+            // =====================================================
+            // 18. UPDATE LISTING STATUS
+            // =====================================================
             ListingStatus status = getListingStatus(productData.getStatus());
+
             listing.setListingStatus(status);
-            listing.setConfirmationStatus(status==ListingStatus.PUBLISHED?null:listing.getConfirmationStatus());
 
+            listing.setConfirmationStatus(
+                    status == ListingStatus.PUBLISHED
+                            ? null
+                            : listing.getConfirmationStatus()
+            );
 
-            // AUDIT: Listing created
             ListingTransaction savedListing =
                     listingTransactionRepo.save(listing);
 
+            // =====================================================
+            // 19. AUDIT
+            // =====================================================
             Map<String, Object> auditMetadata = new HashMap<>();
+
             auditMetadata.put("listingId", savedListing.getId());
             auditMetadata.put("inventoryItemId", savedInventoryItem.getId());
-            auditMetadata.put("sellerId", sellerProfile.getId());
+
+            // Administrators may not have a SellerProfile.
+            auditMetadata.put(
+                    "sellerId",
+                    sellerProfile != null ? sellerProfile.getId() : null
+            );
+
             auditMetadata.put("productName", savedProductCatalog.getName());
             auditMetadata.put("listingStatus", savedListing.getListingStatus().name());
             auditMetadata.put("initialPrice", productData.getPrice());
             auditMetadata.put("currency", "PLN");
             auditMetadata.put("previousProductName", previousName);
-            auditMetadata.put("newProductName",
+
+            auditMetadata.put(
+                    "newProductName",
                     savedInventoryItem.getProductCatalog() != null
                             ? savedInventoryItem.getProductCatalog().getName()
-                            : null);
+                            : null
+            );
+
             auditMetadata.put("previousPrice", oldPrice);
             auditMetadata.put("newPrice", newPrice);
 
@@ -408,7 +555,7 @@ public class ListingTransactionService {
                     null,
                     savedListing.getListingStatus().name(),
                     AuditSource.API,
-                    isAdmin?"Admin updated a listing":"Seller updated a listing",
+                    isAdmin ? "Admin updated a listing" : "Seller updated a listing",
                     auditMetadata,
                     savedListing.getId().toString(),
                     null,
@@ -417,22 +564,31 @@ public class ListingTransactionService {
 
             businessAuditService.record(
                     auditCommand,
-                    new AuditActor(appUser.getId().toString(), isAdmin?"ADMIN":"USER")
+                    new AuditActor(
+                            appUser.getId().toString(),
+                            isAdmin ? "ADMIN" : "USER"
+                    )
             );
 
-// =====================================================
-// 13. RESPONSE
-// =====================================================
-            String successMsg = messageSource.getMessage("api.listing.edit.success", null, "Listing updated successfully.", locale);
-           return true;
+            // =====================================================
+            // 20. RESPONSE
+            // =====================================================
+            return true;
+
         } catch (ResponseStatusException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,e.getReason());
+            throw e;
+
         } catch (Exception e) {
-            if(isDuplicateMediaItemFileHash(e)){
+            if (isDuplicateMediaItemFileHash(e)) {
                 throw new DuplicateKeyException(
-                        messageSource.getMessage("api.add_listing.product.duplicate.error",null,LocaleContextHolder.getLocale())
+                        messageSource.getMessage(
+                                "api.add_listing.product.duplicate.error",
+                                null,
+                                locale
+                        )
                 );
             }
+
             throw e;
         }
     }

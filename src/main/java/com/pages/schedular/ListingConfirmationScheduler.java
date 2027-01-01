@@ -12,14 +12,14 @@ public class ListingConfirmationScheduler {
     private final ListingConfirmationService listingConfirmationService;
 
     // Check for listings requiring confirmation every day.
-    @Scheduled(cron = "0 0 2 * * *")
+    @Scheduled(cron = "${app.scheduling.listing-confirmation-cron:0 0 2 * * *}")
     public void checkForAvailability() {
         listingConfirmationService.checkForAvailability();
     }
 
 
     // Expire unanswered confirmation requests every hour.
-    @Scheduled(cron = "0 0 * * * *")
+    @Scheduled(cron = "${app.scheduling.expired-confirmation-cron:0 0 2 * * *}")
     public void expirePendingConfirmations() {
         listingConfirmationService.expirePendingConfirmations();
     }

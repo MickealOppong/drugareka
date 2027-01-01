@@ -14,6 +14,7 @@ import com.pages.specs.SellerProfileSpec;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.MessageSource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -32,9 +33,17 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SellerProfileService {
 
+
+    @Value("${dac7.sales.count:30}")
+    private static int DAC7_MAX_SALES_COUNT;
+
+    @Value("${dac7.sales.gross-volume:8600}")
+    private static int GROSS_VOLUME;
+
+    @Value("${app.seller.order.cancellation-limit:3}")
+    private static int ORDER_CANCELLATION_LIMIT;
     // PLATFORM PARAMETER CONSTANTS: Legal DAC7 threshold boundaries for EU consumer markets
-    private static final int DAC7_MAX_SALES_COUNT = 30;
-    private static final BigDecimal DAC7_MAX_GROSS_VOLUME_PLN = new BigDecimal("8600.00"); // Approx €2,000 equivalent
+    private static final BigDecimal DAC7_MAX_GROSS_VOLUME_PLN = new BigDecimal(GROSS_VOLUME); // Approx €2,000 equivalent
 
 
     private final SellerProfileRepo sellerProfileRepo;
@@ -415,7 +424,6 @@ public class SellerProfileService {
      * and recording the return values within a transparent settlement deduction layer.
      */
     @Transactional
-
     public void updateSellerTotalPayoutWithRefund(
             ListingOrderItem orderItem,
             AuditSource auditSource,
@@ -487,6 +495,21 @@ public class SellerProfileService {
 
             seller.setNumberOfCancelledOrders(newCancelledOrders);
 
+
+            seller.setNumberOfCancelledOrders(newCancelledOrders);
+
+            boolean suspendSeller = newCancelledOrders >= ORDER_CANCELLATION_LIMIT;
+
+            if (suspendSeller && seller.getStatus() != SellerStatus.SUSPENDED) {
+                seller.setStatus(SellerStatus.SUSPENDED);
+
+                log.warn(
+                        "Seller account suspended after reaching {} cancelled orders. Seller ID: {}",
+                        newCancelledOrders,
+                        sellerUserId
+                );
+            }
+
             // Save seller profile.
             sellerProfileRepo.save(seller);
 
@@ -502,7 +525,9 @@ public class SellerProfileService {
             metadata.put("newYearSalesCount", newSalesCount);
             metadata.put("previousCancelledOrders", previousCancelledOrders);
             metadata.put("newCancelledOrders", newCancelledOrders);
-
+            metadata.put("sellerSuspended", suspendSeller);
+            metadata.put("sellerStatus", seller.getStatus().name());
+            metadata.put("suspensionThreshold", 3);
             AuditEventCommand command = new AuditEventCommand(
                     "SELLER_PROFILE",
                     sellerUserId.toString(),

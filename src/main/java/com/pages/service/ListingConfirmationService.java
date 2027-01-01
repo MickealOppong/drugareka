@@ -29,7 +29,6 @@ import java.util.Optional;
 @Transactional
 public class ListingConfirmationService {
 
-    private static final int LISTING_AGE_DAYS = 14;
     private static final int RESPONSE_WINDOW_HOURS = 24;
 
     private static final AuditActor SYSTEM_ACTOR =
@@ -41,6 +40,11 @@ public class ListingConfirmationService {
 
     @Value("${app.frontend-url}")
     private String baseUrl;
+
+    @Value("${app.listing.confirmation-interval}")
+    private static int LISTING_AGE_DAYS;
+
+
 
     /**
      * Seller confirms that the item is still available.
