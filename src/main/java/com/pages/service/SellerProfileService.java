@@ -34,16 +34,15 @@ import java.util.*;
 public class SellerProfileService {
 
 
-    @Value("${dac7.sales.count:30}")
-    private static int DAC7_MAX_SALES_COUNT;
+    @Value("${app.seller.dac7-max-sales-count}")
+    private int dac7MaxSalesCount;
 
-    @Value("${dac7.sales.gross-volume:8600}")
-    private static int GROSS_VOLUME;
+    @Value("${app.seller.gross-volume}")
+    private BigDecimal dac7GrossVolume;
 
-    @Value("${app.seller.order.cancellation-limit:3}")
-    private static int ORDER_CANCELLATION_LIMIT;
-    // PLATFORM PARAMETER CONSTANTS: Legal DAC7 threshold boundaries for EU consumer markets
-    private static final BigDecimal DAC7_MAX_GROSS_VOLUME_PLN = new BigDecimal(GROSS_VOLUME); // Approx €2,000 equivalent
+    @Value("${app.seller.order-cancellation-limit:3}")
+    private int orderCancellationLimit;
+
 
 
     private final SellerProfileRepo sellerProfileRepo;
@@ -329,11 +328,11 @@ public class SellerProfileService {
                 if (!seller.isDac7Reportable()) {
                     boolean crossedSalesCount =
                             seller.getCurrentYearSalesCount()
-                                    >= DAC7_MAX_SALES_COUNT;
+                                    >= dac7MaxSalesCount;
 
                     boolean crossedVolumeLimit =
                             seller.getCurrentYearGrossVolumePln()
-                                    .compareTo(DAC7_MAX_GROSS_VOLUME_PLN) >= 0;
+                                    .compareTo(dac7GrossVolume) >= 0;
 
                     if (crossedSalesCount || crossedVolumeLimit) {
                         log.warn(
@@ -498,7 +497,7 @@ public class SellerProfileService {
 
             seller.setNumberOfCancelledOrders(newCancelledOrders);
 
-            boolean suspendSeller = newCancelledOrders >= ORDER_CANCELLATION_LIMIT;
+            boolean suspendSeller = newCancelledOrders >= orderCancellationLimit;
 
             if (suspendSeller && seller.getStatus() != SellerStatus.SUSPENDED) {
                 seller.setStatus(SellerStatus.SUSPENDED);

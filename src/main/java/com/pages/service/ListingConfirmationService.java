@@ -42,7 +42,7 @@ public class ListingConfirmationService {
     private String baseUrl;
 
     @Value("${app.listing.confirmation-interval}")
-    private static int LISTING_AGE_DAYS;
+    private int LISTING_AGE_DAYS;
 
 
 
