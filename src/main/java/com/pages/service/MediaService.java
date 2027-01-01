@@ -16,10 +16,13 @@ import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.MvcUriComponentsBuilder;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -52,8 +55,15 @@ public class MediaService {
 
     @Transactional
     public void updateCategoryImage(MultipartFile file, Category category) {
+
         if (file == null || file.isEmpty()) {
             return;
+        }
+
+        if (category == null || category.getId() == null) {
+            throw new IllegalArgumentException(
+                    "A persisted category is required before uploading an image"
+            );
         }
 
         String hash = calculateSHA256(file);
@@ -62,6 +72,16 @@ public class MediaService {
 
         if (existing.isPresent()
                 && hash.equals(existing.get().getFileHash())) {
+
+            Media current = existing.get();
+
+            // The database record exists, but the physical file may be missing.
+            restoreExistingFile(file, current);
+
+            log.debug(
+                    "Category image already exists. Verified storage path: {}",
+                    current.getPath()
+            );
             return;
         }
 
@@ -80,7 +100,7 @@ public class MediaService {
         media.setFileHash(hash);
         media.setSortOrder(category.getSortOrder());
 
-        // Write the new file before switching the database record.
+        // Store the file before changing the database reference.
         mediaUtil.store(file, key);
 
         try {
@@ -91,10 +111,9 @@ public class MediaService {
         }
 
         if (oldKey != null && !oldKey.isBlank() && !oldKey.equals(key)) {
-            deleteQuietly(oldKey);
+            deleteAfterCommit(oldKey);
         }
     }
-
 
     public void saveMedia(MultipartFile image, Category category) {
         updateCategoryImage(image, category);
@@ -112,6 +131,7 @@ public class MediaService {
 
     @Transactional
     public void deleteByCategory(Category category) throws IOException {
+
         Optional<Media> existing = mediaRepo.findFirstByCategory(category);
 
         if (existing.isEmpty()) {
@@ -124,7 +144,7 @@ public class MediaService {
         mediaRepo.delete(media);
         mediaRepo.flush();
 
-        deleteQuietly(key);
+        deleteAfterCommit(key);
     }
 
     // ---------------------------------------------------------
@@ -139,13 +159,12 @@ public class MediaService {
         updateMediaFile(files, sortOrders, item);
     }
 
-
     @Transactional
     public void uploadReturnImage(
             MultipartFile[] files,
             Integer[] sortOrders,
             OrderDispute dispute) {
-        updateMediaFile(files, sortOrders,dispute);
+        updateMediaFile(files, sortOrders, dispute);
     }
 
     public void saveMedia(
@@ -182,7 +201,6 @@ public class MediaService {
         List<Media> existing =
                 mediaRepo.findAllByInventoryItemId(item.getId());
 
-        // Index the existing records by content hash.
         Map<String, Media> existingByHash = new HashMap<>();
 
         for (Media media : existing) {
@@ -195,6 +213,7 @@ public class MediaService {
         List<String> obsoleteKeys = new ArrayList<>();
 
         for (int i = 0; i < files.length; i++) {
+
             MultipartFile file = files[i];
 
             if (file == null || file.isEmpty()) {
@@ -203,7 +222,6 @@ public class MediaService {
 
             String hash = calculateSHA256(file);
 
-            // Keep only the first occurrence of each image in this request.
             if (retainedHashes.contains(hash)) {
                 continue;
             }
@@ -213,9 +231,15 @@ public class MediaService {
             Media matching = existingByHash.get(hash);
 
             if (matching != null) {
-                // The same image already belongs to THIS listing.
+
+                // Reuse the existing database record and exact stored path.
                 matching.setSortOrder(sortOrder);
+
+                // Restore the physical file if it was lost during a restore.
+                restoreExistingFile(file, matching);
+
                 mediaRepo.save(matching);
+
                 retainedHashes.add(hash);
                 continue;
             }
@@ -234,22 +258,22 @@ public class MediaService {
                     .sortOrder(sortOrder)
                     .build();
 
-            // Write the image before inserting the reference.
+            // Physical storage and database use the same filename and path.
             mediaUtil.store(file, key);
 
             try {
                 mediaRepo.save(newMedia);
-            } catch (Exception e) {
-
+            } catch (RuntimeException e) {
                 deleteQuietly(key);
-                throw new IllegalStateException(e.getMessage());
+                throw e;
             }
 
             retainedHashes.add(hash);
         }
 
-        // Remove records for images no longer submitted.
+        // Remove database references for images no longer submitted.
         for (Media old : existing) {
+
             String hash = old.getFileHash();
 
             if (hash == null || !retainedHashes.contains(hash)) {
@@ -260,12 +284,13 @@ public class MediaService {
 
         mediaRepo.flush();
 
-        // Physical cleanup happens after database records are removed.
-        // A cleanup failure leaves an orphan file, not a broken listing.
-        for (String key : obsoleteKeys) {
-            deleteQuietly(key);
-        }
+        // Do not delete physical files until the database transaction commits.
+        deleteAfterCommit(obsoleteKeys);
     }
+
+    // ---------------------------------------------------------
+    // Return / dispute images
+    // ---------------------------------------------------------
 
     @Transactional
     public void updateMediaFile(
@@ -284,9 +309,9 @@ public class MediaService {
         }
 
         List<Media> existing = mediaRepo.findByOrderDispute(item);
-        log.info("existing :{}",existing);
 
-        // Index the existing records by content hash.
+        log.info("Existing dispute media count: {}", existing.size());
+
         Map<String, Media> existingByHash = new HashMap<>();
 
         for (Media media : existing) {
@@ -299,6 +324,7 @@ public class MediaService {
         List<String> obsoleteKeys = new ArrayList<>();
 
         for (int i = 0; i < files.length; i++) {
+
             MultipartFile file = files[i];
 
             if (file == null || file.isEmpty()) {
@@ -307,7 +333,6 @@ public class MediaService {
 
             String hash = calculateSHA256(file);
 
-            // Keep only the first occurrence of each image in this request.
             if (retainedHashes.contains(hash)) {
                 continue;
             }
@@ -317,9 +342,14 @@ public class MediaService {
             Media matching = existingByHash.get(hash);
 
             if (matching != null) {
-                // The same image already belongs to THIS listing.
+
                 matching.setSortOrder(sortOrder);
+
+                // Restore missing files at their existing database paths.
+                restoreExistingFile(file, matching);
+
                 mediaRepo.save(matching);
+
                 retainedHashes.add(hash);
                 continue;
             }
@@ -338,22 +368,21 @@ public class MediaService {
                     .sortOrder(sortOrder)
                     .build();
 
-
+            // Write the file before saving the database reference.
+            mediaUtil.store(file, key);
 
             try {
                 mediaRepo.save(newMedia);
-                // Write the image to file
-                mediaUtil.store(file, key);
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 deleteQuietly(key);
-                throw new IllegalStateException(e.getMessage());
+                throw e;
             }
 
             retainedHashes.add(hash);
         }
 
-        // Remove records for images no longer submitted.
         for (Media old : existing) {
+
             String hash = old.getFileHash();
 
             if (hash == null || !retainedHashes.contains(hash)) {
@@ -364,11 +393,7 @@ public class MediaService {
 
         mediaRepo.flush();
 
-        // Physical cleanup happens after database records are removed.
-        // A cleanup failure leaves an orphan file, not a broken listing.
-        for (String key : obsoleteKeys) {
-            deleteQuietly(key);
-        }
+        deleteAfterCommit(obsoleteKeys);
     }
 
     public MediaResponse getListingMainImage(Long inventoryItemId) {
@@ -386,6 +411,7 @@ public class MediaService {
                 .map(this::toResponse)
                 .toList();
     }
+
     public List<MediaResponse> getDisputeImageList(OrderDispute dispute) {
         return mediaRepo.findAllByOrderDispute(dispute)
                 .stream()
@@ -401,6 +427,7 @@ public class MediaService {
     // ---------------------------------------------------------
 
     public Media saveMedia(MultipartFile image) {
+
         if (image == null || image.isEmpty()) {
             throw new PhotoStorageException("Cannot store an empty image");
         }
@@ -421,9 +448,9 @@ public class MediaService {
 
         try {
             return mediaRepo.save(media);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             deleteQuietly(key);
-            throw new IllegalStateException(e.getMessage());
+            throw e;
         }
     }
 
@@ -437,6 +464,7 @@ public class MediaService {
 
     @Transactional
     public void delete(Long id) throws IOException {
+
         Optional<Media> result = mediaRepo.findById(id);
 
         if (result.isEmpty()) {
@@ -449,15 +477,18 @@ public class MediaService {
         mediaRepo.delete(media);
         mediaRepo.flush();
 
-        deleteQuietly(key);
+        deleteAfterCommit(key);
     }
 
+    @Transactional
     public void delete(String relativeKey) throws IOException {
         mediaRepo.deleteByPath(relativeKey);
-        mediaUtil.delete(relativeKey);
+        deleteAfterCommit(relativeKey);
     }
 
+    @Transactional
     public void deleteAll(List<String> relativeKeys) throws IOException {
+
         if (relativeKeys == null || relativeKeys.isEmpty()) {
             return;
         }
@@ -481,8 +512,81 @@ public class MediaService {
         mediaRepo.deleteByInventoryItem(item);
         mediaRepo.flush();
 
-        for (Media image : images) {
-            deleteQuietly(image.getPath());
+        List<String> keys = images.stream()
+                .map(Media::getPath)
+                .filter(Objects::nonNull)
+                .toList();
+
+        deleteAfterCommit(keys);
+    }
+
+    // ---------------------------------------------------------
+    // Existing-file recovery
+    // ---------------------------------------------------------
+
+    /**
+     * Restores an existing image using its exact database path.
+     *
+     * Does not generate a new UUID, change the filename, or create
+     * another Media record.
+     */
+    private void restoreExistingFile(MultipartFile file, Media existing) {
+
+        if (existing == null) {
+            throw new IllegalArgumentException(
+                    "Existing media record is required"
+            );
+        }
+
+        String key = existing.getPath();
+        String filename = existing.getFileName();
+
+        if (key == null || key.isBlank()) {
+            throw new PhotoStorageException(
+                    "Existing media record has no storage path. Media ID: "
+                            + existing.getId()
+            );
+        }
+
+        if (filename == null || filename.isBlank()) {
+            throw new PhotoStorageException(
+                    "Existing media record has no filename. Media ID: "
+                            + existing.getId()
+            );
+        }
+
+        String storedFilename = Path.of(key)
+                .getFileName()
+                .toString();
+
+        if (!storedFilename.equals(filename)) {
+            throw new PhotoStorageException(
+                    "Database filename does not match its storage path. Media ID: "
+                            + existing.getId()
+            );
+        }
+
+        if (!mediaUtil.exists(key)) {
+
+            log.warn(
+                    "Media file missing. Restoring media ID {} at existing path {}",
+                    existing.getId(),
+                    key
+            );
+
+            mediaUtil.store(file, key);
+
+            if (!mediaUtil.exists(key)) {
+                throw new PhotoStorageException(
+                        "Media restoration failed: " + key
+                );
+            }
+
+            log.info(
+                    "Restored media ID {} at {}",
+                    existing.getId(),
+                    key
+            );
         }
     }
 
@@ -506,6 +610,7 @@ public class MediaService {
     }
 
     private int resolveSortOrder(Integer[] sortOrders, int index) {
+
         if (sortOrders != null
                 && index < sortOrders.length
                 && sortOrders[index] != null) {
@@ -516,6 +621,7 @@ public class MediaService {
     }
 
     private String safeFilename(String originalFilename) {
+
         String formatted = UtilService.formatMediaName(
                 originalFilename == null ? "image" : originalFilename
         );
@@ -524,14 +630,22 @@ public class MediaService {
             formatted = "image";
         }
 
-        // Keep only a filename, never a caller-supplied path.
         formatted = formatted.replace('\\', '/');
         formatted = formatted.substring(formatted.lastIndexOf('/') + 1);
 
-        return formatted;
+        // Remove previously generated UUID prefixes.
+        String uuidPrefix =
+                "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-";
+
+        while (formatted.matches(uuidPrefix + ".*")) {
+            formatted = formatted.replaceFirst(uuidPrefix, "");
+        }
+
+        return formatted.isBlank() ? "image" : formatted;
     }
 
     public static String calculateSHA256(MultipartFile file) {
+
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException(
                     "Cannot calculate a hash for an empty file"
@@ -549,14 +663,63 @@ public class MediaService {
             }
 
             return result.toString();
+
         } catch (IOException | NoSuchAlgorithmException e) {
             throw new IllegalStateException(
-                    "Failed to calculate image hash", e
+                    "Failed to calculate image hash",
+                    e
             );
         }
     }
 
+    /**
+     * Deletes physical files only after the current database transaction
+     * has committed. If there is no active transaction, deletes immediately.
+     */
+    private void deleteAfterCommit(String key) {
+
+        if (key == null || key.isBlank()) {
+            return;
+        }
+
+        deleteAfterCommit(Collections.singletonList(key));
+    }
+
+    private void deleteAfterCommit(List<String> keys) {
+
+        if (keys == null || keys.isEmpty()) {
+            return;
+        }
+
+        List<String> validKeys = keys.stream()
+                .filter(Objects::nonNull)
+                .filter(key -> !key.isBlank())
+                .distinct()
+                .toList();
+
+        if (validKeys.isEmpty()) {
+            return;
+        }
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            validKeys.forEach(MediaService.this::deleteQuietly);
+                        }
+                    }
+            );
+
+        } else {
+            validKeys.forEach(this::deleteQuietly);
+        }
+    }
+
     private void deleteQuietly(String key) {
+
         if (key == null || key.isBlank()) {
             return;
         }

@@ -52,17 +52,29 @@ public class MediaUtilImpl implements MediaUtil {
             Files.createDirectories(destination.getParent());
 
             try (InputStream input = file.getInputStream()) {
-                Files.copy(input, destination, StandardCopyOption.REPLACE_EXISTING);
+                Files.copy(
+                        input,
+                        destination,
+                        StandardCopyOption.REPLACE_EXISTING
+                );
             }
 
             log.debug("Stored media at {}", relativeKey);
+
         } catch (IOException e) {
-            throw new PhotoStorageException("Failed to store media", e);
+            throw new PhotoStorageException(
+                    "Failed to store media: " + relativeKey,
+                    e
+            );
         }
     }
 
     @Override
     public void store(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new PhotoStorageException("Cannot store an empty file");
+        }
+
         String filename = UUID.randomUUID() + "-"
                 + UtilService.formatMediaName(file.getOriginalFilename());
 
@@ -75,10 +87,26 @@ public class MediaUtilImpl implements MediaUtil {
             throw new PhotoStorageException("Invalid listing ID");
         }
 
+        if (file == null || file.isEmpty()) {
+            throw new PhotoStorageException("Cannot store an empty file");
+        }
+
         String filename = UUID.randomUUID() + "-"
                 + UtilService.formatMediaName(file.getOriginalFilename());
 
         store(file, storage.getListingImageKey(id, filename));
+    }
+
+    /**
+     * Checks the exact relative path stored in the database.
+     *
+     * Invalid paths are rejected rather than being treated as missing files.
+     */
+    public boolean exists(String relativeKey) {
+        Path path = resolveSafe(relativeKey);
+
+        return Files.isRegularFile(path)
+                && Files.isReadable(path);
     }
 
     @Override
@@ -94,9 +122,16 @@ public class MediaUtilImpl implements MediaUtil {
         }
 
         try (Stream<Path> paths = Files.list(directoryPath)) {
-            return paths.map(storage.getRoot()::relativize).toList().stream();
+            return paths
+                    .map(storage.getRoot()::relativize)
+                    .toList()
+                    .stream();
+
         } catch (IOException e) {
-            throw new PhotoStorageException("Failed to list media", e);
+            throw new PhotoStorageException(
+                    "Failed to list media",
+                    e
+            );
         }
     }
 
@@ -121,9 +156,11 @@ public class MediaUtilImpl implements MediaUtil {
             throw new PhotoStorageException(
                     "Could not read media: " + relativeKey
             );
+
         } catch (IOException e) {
             throw new PhotoStorageException(
-                    "Could not read media: " + relativeKey, e
+                    "Could not read media: " + relativeKey,
+                    e
             );
         }
     }
@@ -157,7 +194,7 @@ public class MediaUtilImpl implements MediaUtil {
             );
         }
 
-        Path root = storage.getRoot();
+        Path root = storage.getRoot().toAbsolutePath().normalize();
         Path resolved = root.resolve(supplied).normalize();
 
         if (!resolved.startsWith(root)) {
