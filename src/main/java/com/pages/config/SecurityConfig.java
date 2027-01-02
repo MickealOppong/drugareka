@@ -8,7 +8,6 @@ import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.pages.service.AppUserDetailsService;
 import com.pages.util.RsaKeyProperties;
-import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -113,7 +112,6 @@ public class SecurityConfig {
         return httpSecurity.csrf(AbstractHttpConfigurer::disable)
                 .cors(cors->cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(request->request
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/auth","/api/auth/**","/Media","/Media/**","/ws","/ws/**",
                                 "/api/store","/api/store/**","/api/webhooks","/api/webhooks/**","/location/detect","/api/seller/shipment","/api/seller/shipment/**"
                                 ,"/api/payment/payu","/api/payment/payu/**",  "/sitemap.xml",

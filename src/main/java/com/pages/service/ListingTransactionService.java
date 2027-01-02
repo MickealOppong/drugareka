@@ -218,8 +218,23 @@ public class ListingTransactionService {
                 );
             }
 
+            // 8. MIN PRICE LESS OR EQUAL TO PRICE CHECK
+            if (productData.getMinPrice() == null
+                    || productData.getPrice() == null
+                    || productData.getMinPrice().compareTo(productData.getPrice()) > 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        messageSource.getMessage(
+                                "api.listing.price.invalid_number",
+                                null,
+                                LocaleContextHolder.getLocale()
+                        )
+                );
+            }
+
             // =====================================================
-            // 8. GET CURRENT USER
+            // 9. GET CURRENT USER
             // =====================================================
             String username = jwt.getSubject();
 
@@ -702,8 +717,22 @@ public class ListingTransactionService {
                         )
                 );
             }
+            // 9. MIN PRICE LESS OR EQUAL TO PRICE CHECK
+            if (productData.getMinPrice() == null
+                    || productData.getPrice() == null
+                    || productData.getMinPrice().compareTo(productData.getPrice()) > 0) {
 
-            // 9 Prevent listing for sellers who are not active
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        messageSource.getMessage(
+                                "api.listing.price.invalid_number",
+                                null,
+                                LocaleContextHolder.getLocale()
+                        )
+                );
+            }
+
+            // 10 Prevent listing for sellers who are not active
             boolean isNotEligible =
                     seller.getStatus() != SellerStatus.ACTIVE;
 
@@ -1072,6 +1101,22 @@ public class ListingTransactionService {
                 );
             }
 
+
+            // 8. MIN PRICE LESS OR EQUAL TO PRICE CHECK
+            if (productData.getMinPrice() == null
+                    || productData.getPrice() == null
+                    || productData.getMinPrice().compareTo(productData.getPrice()) > 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        messageSource.getMessage(
+                                "api.listing.price.invalid_number",
+                                null,
+                                LocaleContextHolder.getLocale()
+                        )
+                );
+            }
+
             String username = jwt.getSubject();
             AppUser appUser = appUserDetailsService.getAppUserByUsername(username);
 
@@ -1106,6 +1151,8 @@ public class ListingTransactionService {
                     .slug(productData.getName())
                     .build();
             ProductCatalog savedProductCatalog = productCatalogService.findOrCreateProduct(productRequest);
+
+            //INVENTORY
             InventoryItemRequest inventoryItemRequest = InventoryItemRequest.builder()
                     .seller(sellerProfile)
                     .productCatalog(savedProductCatalog)
@@ -1127,7 +1174,6 @@ public class ListingTransactionService {
                     .shippingCostPayer(productData.getShippingCostPayer())
                     .build();
             InventoryItem savedInventoryItem = inventoryItemService.addNewInventory(inventoryItemRequest);
-
 
             //price
             InventoryItemPriceDto inventoryItemPriceDto = InventoryItemPriceDto.builder()
